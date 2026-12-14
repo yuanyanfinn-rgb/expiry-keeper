@@ -18,6 +18,7 @@ android/captures/
 *.jks
 *.keystore
 *.apk
+*.idsig
 *.aab
 *.ap_
 *.dex
