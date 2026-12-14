@@ -1,0 +1,45 @@
+# ---- Flutter / Dart ----
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec.lock
+
+# ---- Android ----
+android/.gradle/
+android/local.properties
+android/key.properties
+android/app/build/
+android/build/
+android/captures/
+*.jks
+*.keystore
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# ---- iOS ----
+ios/Pods/
+ios/.symlinks/
+ios/Flutter/Flutter.framework
+ios/Flutter/Flutter.podspec
+ios/Flutter/ephemeral/
+ios/Runner.xcworkspace/xcuserdata/
+ios/Runner.xcodeproj/xcuserdata/
+
+# ---- IDE / OS ----
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+*.bak
+*.log
+
+# 说明：android/app/src/main/java/com/google/zxing 为 zxing-core 3.5.3 源码
+# （Apache-2.0），保留在仓库中以便无网络环境也能构建

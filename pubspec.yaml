@@ -1,0 +1,21 @@
+name: expiry_keeper
+description: 效期管家 - 扫码记录物料效期，按到期时间分级提醒
+publish_to: 'none'
+version: 1.0.5+5
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  shared_preferences: ^2.3.0
+  cupertino_icons: ^1.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

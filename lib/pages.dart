@@ -1,0 +1,474 @@
+import 'package:flutter/material.dart';
+
+import 'main.dart';
+import 'models.dart';
+import 'scan.dart';
+
+class MaterialsPage extends StatelessWidget {
+  const MaterialsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final list = store.materials.toList()..sort((a, b) => a.name.compareTo(b.name));
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('物料', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+        actions: [
+          IconButton(
+            tooltip: '批量导入',
+            icon: const Icon(Icons.playlist_add),
+            onPressed: () => _import(context),
+          ),
+          IconButton(
+            tooltip: '新增',
+            icon: const Icon(Icons.add),
+            onPressed: () => _edit(context, null),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 120),
+        children: [
+          if (list.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 48),
+              child: Center(child: Text('还没有物料，点右上角 + 新增')),
+            ),
+          for (final m in list)
+            Card(
+              elevation: 0,
+              color: Colors.white,
+              margin: const EdgeInsets.only(bottom: 8),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(13),
+                side: BorderSide(color: Colors.black.withValues(alpha: 0.06)),
+              ),
+              child: ListTile(
+                title: Text(m.name, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500)),
+                subtitle: Text(
+                  [
+                    m.templateNo.isEmpty ? '未绑模板' : '模板 ${m.templateNo}',
+                    if (m.location.isNotEmpty) m.location,
+                    '在库 ${store.records.where((r) => r.materialId == m.id && r.status == 'active').length}',
+                  ].join(' · '),
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                trailing: const Icon(Icons.chevron_right, size: 18),
+                onTap: () => _edit(context, m),
+              ),
+            ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () => _import(context),
+            icon: const Icon(Icons.playlist_add, size: 18),
+            label: const Text('批量导入物料清单'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _edit(BuildContext context, MaterialItem? m) async {
+    await showMaterialEditor(context, material: m);
+  }
+
+  Future<void> _import(BuildContext context) async {
+    final ctrl = TextEditingController();
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('批量导入物料'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('每行一个物料，格式「名称」或「名称,模板号」\n例如：牛奶,084', style: TextStyle(fontSize: 12)),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              maxLines: 8,
+              decoration: const InputDecoration(hintText: '牛奶,084\n淡奶油（开封）,086', border: OutlineInputBorder()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(
+            onPressed: () async {
+              var added = 0;
+              for (final line in ctrl.text.split(RegExp(r'\r?\n'))) {
+                final t = line.trim();
+                if (t.isEmpty) continue;
+                final parts = t.split(RegExp(r'[,，\t]'));
+                final name = parts[0].trim();
+                if (name.isEmpty) continue;
+                final tpl = parts.length > 1 ? parts[1].trim() : '';
+                final exist = store.materials.where((m) => m.name == name).toList();
+                if (exist.isNotEmpty) {
+                  if (tpl.isNotEmpty && exist.first.templateNo.isEmpty) {
+                    exist.first.templateNo = tpl;
+                  }
+                  continue;
+                }
+                store.materials.add(MaterialItem(id: '${DateTime.now().microsecondsSinceEpoch}_$added', name: name, templateNo: tpl));
+                added++;
+              }
+              await store.save();
+              store.refresh();
+              if (!ctx.mounted) return;
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('新增 $added 个物料')));
+            },
+            child: const Text('导入'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class LogPage extends StatefulWidget {
+  const LogPage({super.key});
+  @override
+  State<LogPage> createState() => _LogPageState();
+}
+
+class _LogPageState extends State<LogPage> {
+  String filter = 'active';
+
+  @override
+  Widget build(BuildContext context) {
+    var list = store.records.toList()..sort((a, b) => b.scannedAt.compareTo(a.scannedAt));
+    if (filter == 'active') list = list.where((r) => r.status == 'active').toList();
+    if (filter == 'done') list = list.where((r) => r.status == 'done').toList();
+    final now = DateTime.now().millisecondsSinceEpoch;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('台帐', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+        actions: [
+          IconButton(
+            tooltip: '导出 CSV',
+            icon: const Icon(Icons.ios_share),
+            onPressed: () async {
+              await copyToClipboard(recordsToCsv(list));
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('已复制 ${list.length} 条记录到剪贴板，可粘贴到微信或邮件')),
+              );
+            },
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'active', label: Text('在库')),
+                ButtonSegment(value: 'done', label: Text('已处理')),
+                ButtonSegment(value: 'all', label: Text('全部')),
+              ],
+              selected: {filter},
+              onSelectionChanged: (s) => setState(() => filter = s.first),
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 120),
+              children: [
+                if (list.isEmpty)
+                  const Padding(padding: EdgeInsets.symmetric(vertical: 48), child: Center(child: Text('没有记录'))),
+                for (final r in list)
+                  Card(
+                    elevation: 0,
+                    color: Colors.white,
+                    margin: const EdgeInsets.only(bottom: 8),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(13),
+                      side: BorderSide(color: Colors.black.withValues(alpha: 0.06)),
+                    ),
+                    child: ListTile(
+                      title: Text('${r.materialName}  ${r.qty}份', style: const TextStyle(fontSize: 14)),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            r.status == 'done'
+                                ? '效期 ${fmtShort(r.expireAt)} · 已处理'
+                                : r.status == 'invalid'
+                                    ? '效期缺失 · 数据异常'
+                                    : '效期 ${fmtShort(r.expireAt)} · ${fmtRest(r.expireAt - now)}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: r.status == 'invalid'
+                                  ? kUrgent
+                                  : (r.status != 'done' && r.expireAt <= now ? kExpired : Colors.black54),
+                            ),
+                          ),
+                          Text('${r.operator.isEmpty ? '' : '${r.operator} · '}${fmtShort(r.scannedAt)} 录入',
+                              style: const TextStyle(fontSize: 11, color: Colors.black38)),
+                        ],
+                      ),
+                      onTap: () => showDoneSheet(context, r),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SettingsPage extends StatelessWidget {
+  const SettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('设置', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 40),
+        children: [
+          _section('门店'),
+          _item('店名', store.shop.isEmpty ? '未设置' : store.shop, () => _editText(context, '店名', store.shop, (v) {
+                store.shop = v;
+              })),
+          _item('默认操作人', store.operator.isEmpty ? '未设置' : store.operator, () => _editText(context, '默认操作人', store.operator, (v) {
+                store.operator = v;
+              })),
+          _section('提醒档位'),
+          _item('临期阈值 1', '${store.warn1} 小时（进入「24 小时内」）', () => _editNum(context, '阈值 1（小时）', store.warn1, (v) {
+                store.warn1 = v;
+              })),
+          _item('临期阈值 2', '${store.warn2} 小时（进入「3 天内」）', () => _editNum(context, '阈值 2（小时）', store.warn2, (v) {
+                store.warn2 = v;
+              })),
+          _section('数据'),
+          _item('导出台帐 CSV', '复制到剪贴板，可粘贴到微信/邮件', () async {
+            await copyToClipboard(recordsToCsv(store.records));
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已复制 ${store.records.length} 条记录')));
+          }),
+          _item('清理异常记录', '效期缺失或损坏、无法判断的条目（${store.invalidCount} 条）', () {
+            if (store.invalidCount == 0) {
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('没有异常记录')));
+              return;
+            }
+            store.removeInvalid();
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已清理')));
+          }),
+          _section('关于'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('效期管家 v1.0（Flutter 原生版）', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                const SizedBox(height: 4),
+                Text('数据存在本机，不上传服务器。共 ${store.records.length} 条记录、${store.materials.length} 个物料。',
+                    style: const TextStyle(fontSize: 11.5, color: Colors.black45)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _section(String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
+        child: Text(t, style: const TextStyle(fontSize: 12.5, color: Colors.black45, fontWeight: FontWeight.w500)),
+      );
+
+  Widget _item(String title, String sub, VoidCallback onTap) {
+    return Card(
+      elevation: 0,
+      color: Colors.white,
+      margin: const EdgeInsets.only(bottom: 8),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(13),
+        side: BorderSide(color: Colors.black.withValues(alpha: 0.06)),
+      ),
+      child: ListTile(
+        title: Text(title, style: const TextStyle(fontSize: 14)),
+        subtitle: Text(sub, style: const TextStyle(fontSize: 11.5)),
+        trailing: const Icon(Icons.chevron_right, size: 18),
+        onTap: onTap,
+      ),
+    );
+  }
+
+  Future<void> _editText(BuildContext context, String title, String init, void Function(String) onSave) async {
+    final c = TextEditingController(text: init);
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(controller: c, decoration: const InputDecoration(border: OutlineInputBorder())),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(
+            onPressed: () {
+              onSave(c.text.trim());
+              store.save();
+              store.refresh();
+              Navigator.pop(ctx);
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _editNum(BuildContext context, String title, int init, void Function(int) onSave) async {
+    final c = TextEditingController(text: '$init');
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(controller: c, keyboardType: TextInputType.number, decoration: const InputDecoration(border: OutlineInputBorder())),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(
+            onPressed: () {
+              final v = int.tryParse(c.text) ?? init;
+              if (v > 0) onSave(v);
+              store.save();
+              store.refresh();
+              Navigator.pop(ctx);
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 新增/编辑物料对话框（物料页与扫码建档共用）。
+/// presetTpl：扫码时发现的未建档模板号，预填进去。
+/// 返回 true 表示已保存落盘。
+Future<bool> showMaterialEditor(
+  BuildContext context, {
+  MaterialItem? material,
+  String? presetTpl,
+}) async {
+  final target = material ?? store.newMaterial();
+  final nameCtrl = TextEditingController(text: material?.name ?? '');
+  final tplCtrl = TextEditingController(
+      text: material?.templateNo ?? (presetTpl ?? ''));
+  final catCtrl = TextEditingController(text: material?.category ?? '');
+  final locCtrl = TextEditingController(text: material?.location ?? '');
+  var saved = false;
+
+  await showDialog(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      title: Text(presetTpl != null
+          ? '新建物料 · 模板 #$presetTpl'
+          : (material == null ? '新增物料' : '编辑物料')),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (presetTpl != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text('这个模板号的标签已入账，起个名字就能对上号',
+                    style: TextStyle(fontSize: 12, color: Colors.black.withValues(alpha: 0.5))),
+              ),
+            TextField(
+              controller: nameCtrl,
+              autofocus: true,
+              decoration: const InputDecoration(
+                  labelText: '名称（必填）', border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: tplCtrl,
+              decoration: const InputDecoration(
+                  labelText: '模板号（二维码第 5 段）', border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+                controller: catCtrl,
+                decoration: const InputDecoration(
+                    labelText: '类别（可选）', border: OutlineInputBorder())),
+            const SizedBox(height: 12),
+            TextField(
+                controller: locCtrl,
+                decoration: const InputDecoration(
+                    labelText: '默认存放位置（可选）', border: OutlineInputBorder())),
+          ],
+        ),
+      ),
+      actions: [
+        if (material != null)
+          TextButton(
+            onPressed: () async {
+              final ok = await showDialog<bool>(
+                context: ctx,
+                builder: (c2) => AlertDialog(
+                  title: Text('删除「${material.name}」？'),
+                  content: const Text('历史记录会保留，但不再归到这个物料下。',
+                      style: TextStyle(fontSize: 13)),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(c2, false),
+                        child: const Text('取消')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(c2, true),
+                        child: const Text('删除')),
+                  ],
+                ),
+              );
+              if (ok != true) return;
+              final nm = material.name;
+              await store.deleteMaterial(material.id);
+              if (!ctx.mounted) return;
+              Navigator.pop(ctx);
+              if (!context.mounted) return;
+              final err = store.lastSaveError;
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content: Text(err == null ? '已删除：$nm' : '删除后写盘失败：$err')));
+            },
+            child: const Text('删除', style: TextStyle(color: kExpired)),
+          ),
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+        FilledButton(
+          onPressed: () async {
+            final name = nameCtrl.text.trim();
+            if (name.isEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('名称不能为空')));
+              return;
+            }
+            target.name = name;
+            target.templateNo = tplCtrl.text.trim();
+            target.category = catCtrl.text.trim();
+            target.location = locCtrl.text.trim();
+            await store.upsertMaterial(target);
+            if (!ctx.mounted) return;
+            saved = true;
+            Navigator.pop(ctx);
+            if (!context.mounted) return;
+            final err = store.lastSaveError;
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text(err == null
+                    ? (material == null ? '已新增：$name' : '已保存：$name')
+                    : '保存到本机失败：$err')));
+          },
+          child: const Text('保存'),
+        ),
+      ],
+    ),
+  );
+  return saved;
+}
