@@ -4,18 +4,25 @@ library;
 
 import 'dart:convert';
 
-/// 物料档案：扫码时按「模板号」认物（标签二维码第 5 段）
+/// 物料档案：扫码时按「物料码」认物（标签二维码第 1 段，如 1704069127987780281）
 class MaterialItem {
   String id;
   String name;
   String category;
+
+  /// 物料码：标签二维码**第 1 段**，同一物料固定不变 —— 认物的唯一主键。
+  String materialCode;
+
+  /// 模板号：标签二维码**第 5 段**（如 085）—— 只作信息展示，不参与认物。
   String templateNo;
+
   String location;
 
   MaterialItem({
     required this.id,
     required this.name,
     this.category = '',
+    this.materialCode = '',
     this.templateNo = '',
     this.location = '',
   });
@@ -24,6 +31,7 @@ class MaterialItem {
         'id': id,
         'name': name,
         'category': category,
+        'materialCode': materialCode,
         'templateNo': templateNo,
         'location': location,
       };
@@ -32,6 +40,7 @@ class MaterialItem {
         id: (j['id'] ?? '').toString(),
         name: safeName(j['name']),
         category: (j['category'] ?? '').toString(),
+        materialCode: (j['materialCode'] ?? '').toString(),
         templateNo: (j['templateNo'] ?? '').toString(),
         location: (j['location'] ?? '').toString(),
       );
@@ -122,10 +131,14 @@ class ExpiryRecord {
 class ParsedCode {
   final bool ok;
   final String raw;
+
+  /// 第 1 段：**物料码**（认物依据）
   final String codeId;
   final String type;
   final int expireAt;
   final int qty;
+
+  /// 第 5 段：模板号（仅信息展示）
   final String templateNo;
 
   ParsedCode({
@@ -151,7 +164,7 @@ String safeName(dynamic v) {
   return s;
 }
 
-/// 标签格式：ID * 类型 * yy-MM-dd HH:mm * 份数 * 模板号
+/// 标签格式：物料码 * 类型 * yy-MM-dd HH:mm * 份数 * 模板号
 final RegExp _codeRe = RegExp(
   r'^\s*(\d{6,26})\s*\*\s*(\d{1,3})\s*\*\s*(\d{2,4}-\d{1,2}-\d{1,2}[ T]\d{1,2}:\d{2})\s*\*\s*(\d{1,4})\s*\*\s*(\d{1,6})\s*$',
 );
@@ -253,13 +266,14 @@ String bucketLabel(Bucket b) {
 }
 
 String recordsToCsv(List<ExpiryRecord> list) {
-  final head = ['物料', '模板号', '份数', '效期', '剩余/过期', '状态', '存放位置', '操作人', '录入时间', '处理方式', '处理人', '备注', '扫码原文'];
+  final head = ['物料', '物料码', '模板号', '份数', '效期', '剩余/过期', '状态', '存放位置', '操作人', '录入时间', '处理方式', '处理人', '备注', '扫码原文'];
   final buf = StringBuffer();
   buf.writeln(head.map((e) => '"$e"').join(','));
   final now = DateTime.now().millisecondsSinceEpoch;
   for (final r in list) {
     final row = [
       r.materialName,
+      r.codeId,
       r.templateNo,
       r.qty.toString(),
       fmtDT(r.expireAt),

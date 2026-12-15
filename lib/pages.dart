@@ -47,7 +47,7 @@ class MaterialsPage extends StatelessWidget {
                 title: Text(m.name, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500)),
                 subtitle: Text(
                   [
-                    m.templateNo.isEmpty ? '未绑模板' : '模板 ${m.templateNo}',
+                    m.materialCode.isEmpty ? '未填物料码' : '物料码 ${m.materialCode}',
                     if (m.location.isNotEmpty) m.location,
                     '在库 ${store.records.where((r) => r.materialId == m.id && r.status == 'active').length}',
                   ].join(' · '),
@@ -82,12 +82,12 @@ class MaterialsPage extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('每行一个物料，格式「名称」或「名称,模板号」\n例如：牛奶,084', style: TextStyle(fontSize: 12)),
+            const Text('每行一个物料，格式「名称」或「名称,物料码」\n例如：新奶C,1704069127987780281', style: TextStyle(fontSize: 12)),
             const SizedBox(height: 10),
             TextField(
               controller: ctrl,
               maxLines: 8,
-              decoration: const InputDecoration(hintText: '牛奶,084\n淡奶油（开封）,086', border: OutlineInputBorder()),
+              decoration: const InputDecoration(hintText: '新奶C,1704069127987780281\n咖啡豆,1704069127987780401', border: OutlineInputBorder()),
             ),
           ],
         ),
@@ -102,15 +102,18 @@ class MaterialsPage extends StatelessWidget {
                 final parts = t.split(RegExp(r'[,，\t]'));
                 final name = parts[0].trim();
                 if (name.isEmpty) continue;
-                final tpl = parts.length > 1 ? parts[1].trim() : '';
+                final code = parts.length > 1 ? parts[1].trim() : '';
                 final exist = store.materials.where((m) => m.name == name).toList();
                 if (exist.isNotEmpty) {
-                  if (tpl.isNotEmpty && exist.first.templateNo.isEmpty) {
-                    exist.first.templateNo = tpl;
+                  if (code.isNotEmpty && exist.first.materialCode.isEmpty) {
+                    exist.first.materialCode = code;
                   }
                   continue;
                 }
-                store.materials.add(MaterialItem(id: '${DateTime.now().microsecondsSinceEpoch}_$added', name: name, templateNo: tpl));
+                store.materials.add(MaterialItem(
+                    id: '${DateTime.now().microsecondsSinceEpoch}_$added',
+                    name: name,
+                    materialCode: code));
                 added++;
               }
               await store.save();
@@ -351,17 +354,17 @@ class SettingsPage extends StatelessWidget {
 }
 
 /// 新增/编辑物料对话框（物料页与扫码建档共用）。
-/// presetTpl：扫码时发现的未建档模板号，预填进去。
+/// presetCode：扫码时发现的未建档**物料码**（第 1 段），预填进去。
 /// 返回 true 表示已保存落盘。
 Future<bool> showMaterialEditor(
   BuildContext context, {
   MaterialItem? material,
-  String? presetTpl,
+  String? presetCode,
 }) async {
   final target = material ?? store.newMaterial();
   final nameCtrl = TextEditingController(text: material?.name ?? '');
-  final tplCtrl = TextEditingController(
-      text: material?.templateNo ?? (presetTpl ?? ''));
+  final codeCtrl = TextEditingController(
+      text: material?.materialCode ?? (presetCode ?? ''));
   final catCtrl = TextEditingController(text: material?.category ?? '');
   final locCtrl = TextEditingController(text: material?.location ?? '');
   var saved = false;
@@ -370,18 +373,18 @@ Future<bool> showMaterialEditor(
     context: context,
     barrierDismissible: false,
     builder: (ctx) => AlertDialog(
-      title: Text(presetTpl != null
-          ? '新建物料 · 模板 #$presetTpl'
+      title: Text(presetCode != null
+          ? '新建物料 · 物料码 $presetCode'
           : (material == null ? '新增物料' : '编辑物料')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (presetTpl != null)
+            if (presetCode != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: Text('这个模板号的标签已入账，起个名字就能对上号',
+                child: Text('这个物料码的标签已入账，起个名字就能对上号',
                     style: TextStyle(fontSize: 12, color: Colors.black.withValues(alpha: 0.5))),
               ),
             TextField(
@@ -392,9 +395,12 @@ Future<bool> showMaterialEditor(
             ),
             const SizedBox(height: 12),
             TextField(
-              controller: tplCtrl,
+              controller: codeCtrl,
+              keyboardType: TextInputType.number,
               decoration: const InputDecoration(
-                  labelText: '模板号（二维码第 5 段）', border: OutlineInputBorder()),
+                  labelText: '物料码（二维码第 1 段）',
+                  hintText: '例如 1704069127987780281',
+                  border: OutlineInputBorder()),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -451,7 +457,7 @@ Future<bool> showMaterialEditor(
               return;
             }
             target.name = name;
-            target.templateNo = tplCtrl.text.trim();
+            target.materialCode = codeCtrl.text.trim();
             target.category = catCtrl.text.trim();
             target.location = locCtrl.text.trim();
             await store.upsertMaterial(target);

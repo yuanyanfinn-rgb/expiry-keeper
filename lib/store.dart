@@ -74,9 +74,9 @@ class Store extends ChangeNotifier {
   }
 
   List<MaterialItem> _seed() => [
-        MaterialItem(id: _uid(), name: '咖啡豆（开封）', category: '咖啡', templateNo: '083', location: '吧台'),
+        MaterialItem(id: _uid(), name: '咖啡豆（开封）', category: '咖啡', location: '吧台'),
         MaterialItem(id: _uid(), name: '牛奶', category: '乳品', location: '冷藏'),
-        MaterialItem(id: _uid(), name: '新奶C（含赤砂糖）', category: '乳品', templateNo: '085', location: '冷藏'),
+        MaterialItem(id: _uid(), name: '新奶C（含赤砂糖）', category: '乳品', location: '冷藏'),
         MaterialItem(id: _uid(), name: '淡奶油（开封）', category: '乳品', location: '冷藏'),
         MaterialItem(id: _uid(), name: '糖浆（开封）', category: '辅料', location: '常温'),
         MaterialItem(id: _uid(), name: '茶底', category: '茶饮', location: '冷藏'),
@@ -127,19 +127,23 @@ class Store extends ChangeNotifier {
     return null;
   }
 
-  MaterialItem? materialByTpl(String tpl) {
-    final t = tpl.trim();
+  /// 按**物料码**认物（标签二维码第 1 段，如 1704069127987780281）。
+  /// 注意：不是第 5 段的模板号 —— 模板号不唯一到物料。
+  MaterialItem? materialByCode(String code) {
+    final t = code.trim();
     if (t.isEmpty) return null;
     for (final m in materials) {
-      if (m.templateNo.trim() == t) return m;
+      if (m.materialCode.trim() == t) return m;
     }
     return null;
   }
 
-  ExpiryRecord? findDup(String codeId) {
-    if (codeId.isEmpty) return null;
+  /// 查重按**整串二维码**（同一张标签重复扫）。不能用第 1 段：同一物料不同批次/效期
+  /// 的标签第 1 段相同，按它查重会把正常的新标签误判成重复。
+  ExpiryRecord? findDupRaw(String raw) {
+    if (raw.isEmpty) return null;
     for (final r in records) {
-      if (r.codeId == codeId && r.status != 'invalid') return r;
+      if (r.raw == raw && r.status != 'invalid') return r;
     }
     return null;
   }
@@ -164,86 +168,13 @@ class Store extends ChangeNotifier {
     return g;
   }
 
-  /// 入库：模板号已绑定时直接带出物料；未绑定时自动创建并绑定
-  ExpiryRecord addFromCode(
-    ParsedCode p, {
-    String? overrideName,
-    String? pickedMaterialId,
-    int qty = 1,
-    String location = '',
-    String operatorName = '',
-    String note = '',
-  }) {
-    String matId = '';
-    String name = (overrideName ?? '').trim();
-
-    if (pickedMaterialId != null && pickedMaterialId.isNotEmpty) {
-      final m = materialById(pickedMaterialId);
-      if (m != null) {
-        matId = m.id;
-        name = m.name;
-        if (m.templateNo.trim().isEmpty && p.templateNo.isNotEmpty) {
-          m.templateNo = p.templateNo;
-        }
-      }
-    } else if (name.isNotEmpty) {
-      MaterialItem? exist;
-      for (final m in materials) {
-        if (m.name == name) {
-          exist = m;
-          break;
-        }
-      }
-      if (exist != null) {
-        matId = exist.id;
-        if (exist.templateNo.trim().isEmpty && p.templateNo.isNotEmpty) {
-          exist.templateNo = p.templateNo;
-        }
-      } else {
-        final nm = MaterialItem(
-          id: _uid(),
-          name: name,
-          templateNo: p.templateNo,
-          location: location,
-        );
-        materials.add(nm);
-        matId = nm.id;
-      }
-    }
-
-    if (name.isEmpty) name = '（未命名物料）';
-
-    final rec = ExpiryRecord(
-      id: _uid(),
-      raw: p.raw,
-      codeId: p.codeId,
-      type: p.type,
-      expireAt: p.expireAt,
-      qty: qty < 1 ? 1 : qty,
-      templateNo: p.templateNo,
-      materialId: matId,
-      materialName: name,
-      location: location,
-      operator: operatorName,
-      note: note,
-      scannedAt: DateTime.now().millisecondsSinceEpoch,
-      status: 'active',
-    );
-    records.add(rec);
-    if (location.isNotEmpty) lastLoc = location;
-    if (operatorName.isNotEmpty) operator = operatorName;
-    save();
-    notifyListeners();
-    return rec;
-  }
-
-  /// 连续扫码批量入库：一次落盘；未建档的模板不自动建物料，只留占位名
+  /// 连续扫码批量入库：一次落盘；按第 1 段「物料码」认物；未建档不自动建物料，只留占位名
   Future<int> addScannedRecords(List<ParsedCode> codes,
       {String location = '', String operatorName = ''}) async {
     var n = 0;
     for (final p in codes) {
       if (!p.ok) continue;
-      final m = materialByTpl(p.templateNo);
+      final m = materialByCode(p.codeId);
       records.add(ExpiryRecord(
         id: _uid(),
         raw: p.raw,
@@ -253,7 +184,7 @@ class Store extends ChangeNotifier {
         qty: p.qty < 1 ? 1 : p.qty,
         templateNo: p.templateNo,
         materialId: m?.id ?? '',
-        materialName: m?.name ?? '模板 #${p.templateNo}（未建档）',
+        materialName: m?.name ?? '未建档物料 ${p.codeId}',
         location: location,
         operator: operatorName,
         scannedAt: DateTime.now().millisecondsSinceEpoch,
@@ -329,11 +260,11 @@ class Store extends ChangeNotifier {
         r.materialName = m.name;
       }
     }
-    // 关键：这个模板号之前可能有「未建档」入账的记录，建档后一并认领
-    final tpl = m.templateNo.trim();
-    if (tpl.isNotEmpty) {
+    // 关键：这个物料码此前可能有「未建档」入账的记录，建档/补码后一并认领
+    final code = m.materialCode.trim();
+    if (code.isNotEmpty) {
       for (final r in records) {
-        if (r.materialId.isEmpty && r.templateNo.trim() == tpl) {
+        if (r.materialId.isEmpty && r.codeId.trim() == code) {
           r.materialId = m.id;
           r.materialName = m.name;
         }
@@ -362,14 +293,14 @@ class Store extends ChangeNotifier {
 
   int get invalidCount => records.where((r) => r.status == 'invalid').length;
 
-  /// 记录里出现过、但还没有物料绑定的模板号（去重、保序）
-  List<String> unboundTplsInRecords() {
+  /// 记录里出现过、但还没有物料认领的物料码（去重、保序）
+  List<String> unboundCodesInRecords() {
     final out = <String>[];
     for (final r in records) {
-      final tpl = r.templateNo.trim();
-      if (tpl.isEmpty) continue;
-      if (materialByTpl(tpl) != null) continue;
-      if (!out.contains(tpl)) out.add(tpl);
+      final code = r.codeId.trim();
+      if (code.isEmpty) continue;
+      if (materialByCode(code) != null) continue;
+      if (!out.contains(code)) out.add(code);
     }
     return out;
   }

@@ -61,15 +61,15 @@ void bindTests() {
       templateNo: '999',
     );
     await s.addScannedRecords([code]);
-    final rec = s.records.firstWhere((r) => r.templateNo == '999');
+    final rec = s.records.firstWhere((r) => r.codeId == 'c-999');
     expect(rec.materialId, '', reason: '未建档时应无物料关联');
     expect(rec.materialName.contains('未建档'), true);
 
     final m = s.newMaterial()..name = '测试物料999';
-    m.templateNo = '999';
+    m.materialCode = 'c-999';
     await s.upsertMaterial(m);
 
-    final rec2 = s.records.firstWhere((r) => r.templateNo == '999');
+    final rec2 = s.records.firstWhere((r) => r.codeId == 'c-999');
     expect(rec2.materialId, m.id, reason: '建档后应自动挂到新物料');
     expect(rec2.materialName, '测试物料999');
   });

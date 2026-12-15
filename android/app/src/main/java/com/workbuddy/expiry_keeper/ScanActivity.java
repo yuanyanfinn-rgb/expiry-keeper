@@ -78,7 +78,8 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
     private TextView cardState;
     private LinearLayout recentBox;
 
-    private final Map<String, String> matByTpl = new HashMap<>();
+    /** 物料码（二维码第 1 段）→ 物料名。模板号(第 5 段)不参与认物。 */
+    private final Map<String, String> matByCode = new HashMap<>();
     private int warn1 = 24;
     private int warn2 = 72;
     private String operatorName = "";
@@ -128,7 +129,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             if (arr != null) {
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject m = arr.getJSONObject(i);
-                    matByTpl.put(m.optString("tpl", ""), m.optString("name", ""));
+                    matByCode.put(m.optString("code", ""), m.optString("name", ""));
                 }
             }
         } catch (Exception e) {
@@ -460,11 +461,12 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             return;
         }
 
-        final String tpl = parsed[0];
+        final String codeId = parsed[0];
         final long exp = Long.parseLong(parsed[1]);
         final int qty = Integer.parseInt(parsed[2]);
-        final String name = (matByTpl.containsKey(tpl) && !matByTpl.get(tpl).isEmpty())
-                ? matByTpl.get(tpl) : ("模板 #" + tpl + "（未建档）");
+        final String tpl = parsed[3];
+        final String name = (matByCode.containsKey(codeId) && !matByCode.get(codeId).isEmpty())
+                ? matByCode.get(codeId) : ("未建档物料 " + codeId);
         final long rest = exp - now;
         int color;
         String state;
@@ -504,6 +506,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         try {
             JSONObject o = new JSONObject();
             o.put("raw", raw);
+            o.put("code", codeId);
             o.put("tpl", tpl);
             o.put("exp", exp);
             o.put("qty", qty);
@@ -547,12 +550,13 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         }
     }
 
+    /** 返回 {物料码(第1段), 效期毫秒, 份数, 模板号(第5段)}；不是效期标签返回 null */
     private String[] parseCode(String raw) {
         Matcher m = CODE_RE.matcher(raw);
         if (!m.find()) return null;
         Long exp = parseStamp(m.group(3).trim());
         if (exp == null) return null;
-        return new String[]{m.group(5), String.valueOf(exp), m.group(4)};
+        return new String[]{m.group(1), String.valueOf(exp), m.group(4), m.group(5)};
     }
 
     private Long parseStamp(String s) {

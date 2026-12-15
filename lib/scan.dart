@@ -24,7 +24,7 @@ Future<String?> nativeScan(Map<String, dynamic> config) async {
 Future<void> startScanFlow(BuildContext context) async {
   if (store.materials.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('还没有物料，请先到「物料」页新增或绑定模板号')),
+      const SnackBar(content: Text('还没有物料，请先到「物料」页新增并填写物料码')),
     );
     return;
   }
@@ -35,8 +35,8 @@ Future<void> startScanFlow(BuildContext context) async {
     'operator': store.operator,
     'location': store.lastLoc,
     'materials': store.materials
-        .where((m) => m.templateNo.trim().isNotEmpty)
-        .map((m) => {'tpl': m.templateNo.trim(), 'name': m.name})
+        .where((m) => m.materialCode.trim().isNotEmpty)
+        .map((m) => {'code': m.materialCode.trim(), 'name': m.name})
         .toList(),
   };
 
@@ -92,13 +92,13 @@ Future<void> startScanFlow(BuildContext context) async {
     operatorName: store.operator,
   );
 
-  // 本次扫到、但还没有物料的模板号（建档后相关记录会自动归到物料下）
+  // 本次扫到、但还没有物料认领的物料码（第 1 段；建档后相关记录会自动归到物料下）
   final unbound = <String>[];
   for (final p in codes) {
-    final tpl = p.templateNo.trim();
-    if (tpl.isEmpty) continue;
-    if (store.materialByTpl(tpl) != null) continue;
-    if (!unbound.contains(tpl)) unbound.add(tpl);
+    final code = p.codeId.trim();
+    if (code.isEmpty) continue;
+    if (store.materialByCode(code) != null) continue;
+    if (!unbound.contains(code)) unbound.add(code);
   }
 
   if (!context.mounted) return;
@@ -115,21 +115,21 @@ Future<void> startScanFlow(BuildContext context) async {
 
   if (unbound.isEmpty) return;
 
-  // 有未建档的模板号：汇总提示一次，点「去建档」逐个补名字（预填模板号）
+  // 有未建档的物料码：汇总提示一次，点「去建档」逐个补名字（预填物料码）
   final go = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: Text('有 ${unbound.length} 个模板号未建档'),
+      title: Text('有 ${unbound.length} 个物料码未建档'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('这些标签已经入账了，但还认不出是什么物料。现在起个名字，以后扫同一模板就能自动认出：',
+          const Text('这些标签已经入账了，但还认不出是什么物料。现在起个名字，以后扫同一物料码就能自动认出：',
               style: TextStyle(fontSize: 13, height: 1.5)),
           const SizedBox(height: 10),
-          ...unbound.map((t) => Padding(
+          ...unbound.map((code) => Padding(
                 padding: const EdgeInsets.only(bottom: 4),
-                child: Text('模板 #$t',
+                child: SelectableText('物料码 $code',
                     style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
               )),
         ],
@@ -144,9 +144,9 @@ Future<void> startScanFlow(BuildContext context) async {
   if (go != true || !context.mounted) return;
 
   var done = 0;
-  for (final tpl in unbound) {
+  for (final code in unbound) {
     if (!context.mounted) return;
-    final saved = await showMaterialEditor(context, presetTpl: tpl);
+    final saved = await showMaterialEditor(context, presetCode: code);
     if (!saved) break;
     done++;
   }
@@ -155,194 +155,6 @@ Future<void> startScanFlow(BuildContext context) async {
       SnackBar(content: Text('已建档 $done 个，之前的记录已自动归到对应物料下')),
     );
   }
-}
-
-/// 扫码结果解析失败时的提示
-Future<void> showUnknownCodeSheet(BuildContext context, String raw) async {
-  await showDialog(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Text('这个码不是效期标签'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('没有识别出「ID*类型*时间*份数*模板号」这套结构。', style: TextStyle(fontSize: 13)),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: const Color(0xFFF4F5F7), borderRadius: BorderRadius.circular(8)),
-            child: Text(raw, style: const TextStyle(fontSize: 11, fontFamily: 'monospace')),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
-        FilledButton(
-          onPressed: () {
-            Navigator.pop(ctx);
-            showManualSheet(context);
-          },
-          child: const Text('手动录入'),
-        ),
-      ],
-    ),
-  );
-}
-
-/// 扫码/录入确认页。返回 true 表示已入库
-Future<bool?> showConfirmSheet(BuildContext context, ParsedCode p) async {
-  if (!p.ok) {
-    await showUnknownCodeSheet(context, p.raw);
-    return false;
-  }
-
-  final bound = store.materialByTpl(p.templateNo);
-  final dup = store.findDup(p.codeId);
-  final nameCtrl = TextEditingController(text: bound?.name ?? '');
-  final qtyCtrl = TextEditingController(text: '${p.qty}');
-  final locCtrl = TextEditingController(text: store.lastLoc.isNotEmpty ? store.lastLoc : (bound?.location ?? ''));
-  final opCtrl = TextEditingController(text: store.operator);
-  final noteCtrl = TextEditingController();
-  String? pickedId;
-  final b = bucketOf(p.expireAt, warn1: store.warn1, warn2: store.warn2);
-  final color = bucketColor(b);
-
-  final result = await showModalBottomSheet<bool>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.white,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-    builder: (ctx) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const Expanded(child: Text('确认入账', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
-                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-              ],
-            ),
-            if (dup != null)
-              Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(11),
-                decoration: BoxDecoration(color: const Color(0xFFFEF3E2), borderRadius: BorderRadius.circular(12)),
-                child: Text(
-                  '这个标签已经录过了：${dup.materialName} · ${fmtShort(dup.scannedAt)} 由 ${dup.operator.isEmpty ? '未署名' : dup.operator} 录入。继续保存会新增一条重复记录。',
-                  style: const TextStyle(fontSize: 12.5, color: kUrgent, height: 1.5),
-                ),
-              ),
-            Container(
-              padding: const EdgeInsets.all(13),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: Colors.black.withValues(alpha: 0.08)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('效期（从二维码第 3 段读出）', style: TextStyle(fontSize: 11.5, color: Colors.black45)),
-                  const SizedBox(height: 2),
-                  Text(fmtDT(p.expireAt), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 4),
-                  Text('${fmtRest(p.expireAt - DateTime.now().millisecondsSinceEpoch)} · ${bucketLabel(b)}',
-                      style: TextStyle(fontSize: 12.5, color: color)),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            if (bound != null) ...[
-              _label('物料（模板 #${p.templateNo} 已绑定）'),
-              TextField(controller: nameCtrl, readOnly: true, decoration: const InputDecoration(border: OutlineInputBorder())),
-            ] else ...[
-              _label('物料名称 · 模板 #${p.templateNo} 还没绑定'),
-              TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(hintText: '例如：咖啡豆（开封）', border: OutlineInputBorder()),
-              ),
-              const SizedBox(height: 6),
-              const Text('保存后自动把该模板号绑定到这个物料，以后扫码自动认出',
-                  style: TextStyle(fontSize: 11.5, color: Colors.black45)),
-              const SizedBox(height: 10),
-              _label('或选择已有物料'),
-              DropdownButtonFormField<String>(
-                initialValue: pickedId,
-                decoration: const InputDecoration(border: OutlineInputBorder()),
-                items: [
-                  const DropdownMenuItem(value: null, child: Text('— 不选 —')),
-                  ...store.materials.map((m) => DropdownMenuItem(
-                        value: m.id,
-                        child: Text(m.name + (m.templateNo.isNotEmpty ? '（现绑 #${m.templateNo}）' : '')),
-                      )),
-                ],
-                onChanged: (v) => pickedId = v,
-              ),
-            ],
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(child: _field('份数', qtyCtrl, keyboard: TextInputType.number)),
-                const SizedBox(width: 10),
-                Expanded(child: _field('存放位置', locCtrl)),
-              ],
-            ),
-            const SizedBox(height: 12),
-            _field('操作人', opCtrl),
-            const SizedBox(height: 12),
-            _field('备注（可选）', noteCtrl),
-            const SizedBox(height: 8),
-            Text('扫码原文', style: TextStyle(fontSize: 11, color: Colors.black.withValues(alpha: 0.35))),
-            const SizedBox(height: 4),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(color: const Color(0xFFF4F5F7), borderRadius: BorderRadius.circular(8)),
-              child: Text(p.raw, style: const TextStyle(fontSize: 10.5, fontFamily: 'monospace')),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.pop(ctx, false),
-                    child: const Text('再扫一张'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton(
-                    onPressed: () {
-                      store.addFromCode(
-                        p,
-                        overrideName: nameCtrl.text.trim(),
-                        pickedMaterialId: pickedId,
-                        qty: int.tryParse(qtyCtrl.text) ?? 1,
-                        location: locCtrl.text.trim(),
-                        operatorName: opCtrl.text.trim(),
-                        note: noteCtrl.text.trim(),
-                      );
-                      Navigator.pop(ctx, true);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('已入账：${nameCtrl.text.trim()} · ${fmtRest(p.expireAt - DateTime.now().millisecondsSinceEpoch)}')),
-                      );
-                    },
-                    child: const Text('确认入账'),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-  return result;
 }
 
 Widget _label(String t) => Padding(
