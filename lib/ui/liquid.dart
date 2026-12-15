@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'liquid_shader.dart';
+
 import 'package:flutter/material.dart';
 
 /// 液态玻璃（Liquid Glass）风格的共用组件与动效
@@ -61,21 +63,30 @@ class LiquidGlass extends StatelessWidget {
     final fg = isNeutral ? const Color(0xFF1B2430) : Colors.white;
 
     final fillTop = isNeutral
-        ? Colors.white.withValues(alpha: 0.66)
-        : Color.lerp(base, Colors.white, 0.24)!.withValues(alpha: 0.88);
+        ? Colors.white.withValues(alpha: 0.38)
+        : Color.lerp(base, Colors.white, 0.24)!.withValues(alpha: 0.70);
     final fillBottom = isNeutral
-        ? Colors.white.withValues(alpha: 0.40)
-        : Color.lerp(base, Colors.black, 0.14)!.withValues(alpha: 0.82);
+        ? Colors.white.withValues(alpha: 0.16)
+        : Color.lerp(base, Colors.black, 0.14)!.withValues(alpha: 0.54);
 
-    final body = ClipRRect(
-      borderRadius: br,
-      child: BackdropFilter(
-        // 先提亮/加饱和背景，再模糊 —— 玻璃后面透出来的颜色更鲜、更通透
-        filter: ui.ImageFilter.compose(
-          outer: _saturation(1.55),
-          inner: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-        ),
-        child: Stack(
+    return LayoutBuilder(builder: (context, constraints) {
+      // 用组件实际尺寸推算「圆角 / 短边」比例（GLSL 折射用）
+      final mw = constraints.maxWidth.isFinite ? constraints.maxWidth : 160.0;
+      final mh = constraints.maxHeight.isFinite ? constraints.maxHeight : 48.0;
+      final minSide = mw < mh ? mw : mh;
+      final rRatio = (radius / (minSide <= 0 ? 1.0 : minSide)).clamp(0.0, 0.5);
+      // Impeller: 走 GLSL 折射（字被玻璃挤歪）；Skia/测试环境: 回退模糊+饱和
+      final glassFilter = makeLiquidFilter(strength: 0.55, radiusRatio: rRatio, zoom: 1.06) ??
+          ui.ImageFilter.compose(
+            outer: _saturation(1.55),
+            inner: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+          );
+      final body = ClipRRect(
+        borderRadius: br,
+        child: BackdropFilter(
+          filter: glassFilter,
+          child: Stack(
+          alignment: Alignment.center,
           children: [
             // 半透明底色（带 tone 的染色玻璃）
             Positioned.fill(
@@ -204,6 +215,7 @@ class LiquidGlass extends StatelessWidget {
         child: body,
       ),
     );
+    });
   }
 }
 
