@@ -5,9 +5,11 @@ import 'package:flutter/foundation.dart';
 /// 液态玻璃的 GLSL 折射 shader 加载与缓存。
 ///
 /// - 仅 Impeller 支持 [ui.ImageFilter.shader]；Skia 下 [ui.ImageFilter.isShaderFilterSupported]
-///   为 false，调用方自动回退到「模糊 + 饱和度」滤镜。
-/// - 第一个 uniform（vec2 尺寸）与第一个 sampler 由引擎自动填充，所以 Dart 侧
-///   从 index 2 开始设置自定义参数：u_strength=2、u_radius=3、u_zoom=4。
+///   为 false，调用方自动回退到模糊滤镜。
+/// - 第一个 uniform（vec2 尺寸）与第一个 sampler 由引擎自动填充，Dart 侧从 index 2 开始：
+///   u_strength=2、u_radius=3、u_zoom=4。
+/// - 注意：模糊不在 shader 里做（实测 u_blur 未生效），由调用方用
+///   `ImageFilter.compose(outer: blur, inner: 本滤镜)` 在 Dart 侧叠加。
 ui.FragmentProgram? liquidProgram;
 
 final Map<String, ui.FragmentShader> _shaderCache = <String, ui.FragmentShader>{};
@@ -28,12 +30,11 @@ Future<void> initLiquidShaders() async {
 bool get liquidShaderReady =>
     liquidProgram != null && ui.ImageFilter.isShaderFilterSupported;
 
-/// 生成折射滤镜；不可用时返回 null，调用方回退到模糊滤镜。
+/// 生成折射滤镜（只折射 + 色散，不含模糊）。不可用时返回 null，调用方回退。
 ui.ImageFilter? makeLiquidFilter({
   required double strength,
   required double radiusRatio,
   required double zoom,
-  double blur = 0.07,
 }) {
   final p = liquidProgram;
   if (p == null || !ui.ImageFilter.isShaderFilterSupported) {
@@ -43,13 +44,12 @@ ui.ImageFilter? makeLiquidFilter({
     }
     return null;
   }
-  final key = '${strength.toStringAsFixed(2)}_${radiusRatio.toStringAsFixed(3)}_${zoom.toStringAsFixed(2)}_${blur.toStringAsFixed(3)}';
+  final key = '${strength.toStringAsFixed(2)}_${radiusRatio.toStringAsFixed(3)}_${zoom.toStringAsFixed(2)}';
   final fs = _shaderCache.putIfAbsent(key, () {
     final s = p.fragmentShader();
     s.setFloat(2, strength);
     s.setFloat(3, radiusRatio);
     s.setFloat(4, zoom);
-    s.setFloat(5, blur);
     return s;
   });
   return ui.ImageFilter.shader(fs, filterQuality: ui.FilterQuality.medium);

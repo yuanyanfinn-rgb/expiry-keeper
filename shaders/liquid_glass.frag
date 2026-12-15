@@ -1,33 +1,16 @@
 #include <flutter/runtime_effect.glsl>
 
-// 液态玻璃折射 + 背景模糊（ImageFilter.shader 契约）：
+// 液态玻璃折射（ImageFilter.shader 契约）：
 //   第一个 uniform 必须是 vec2 —— 引擎自动填输入纹理像素尺寸
 //   第一个 sampler2D —— 引擎自动绑定为滤镜输入（玻璃后面的画面）
+// 模糊不在这里做：Dart 侧用 ImageFilter.compose(outer: blur, inner: 本滤镜) 叠加
 uniform vec2 u_size;
 uniform float u_strength;   // 边缘折射强度（相对，0.0~0.6）
 uniform float u_radius;     // 圆角半径（占短边比例 0~0.5）
 uniform float u_zoom;       // 中心放大（1.0 = 不放大）
-uniform float u_blur;       // 背景模糊半径（占短边比例，0~0.2）
 uniform sampler2D u_texture_input;
 
 out vec4 frag_color;
-
-// 9 点盒式模糊（中心加权 2）：把玻璃后的内容变柔，避免清晰文字叠在按钮字上
-vec4 blur9(vec2 uv, float bp) {
-  vec2 t = bp / u_size;
-  vec2 lo = vec2(0.001);
-  vec2 hi = vec2(0.999);
-  vec4 c = texture(u_texture_input, clamp(uv, lo, hi)) * 2.0;
-  c += texture(u_texture_input, clamp(uv + vec2( t.x,   0.0), lo, hi));
-  c += texture(u_texture_input, clamp(uv + vec2(-t.x,   0.0), lo, hi));
-  c += texture(u_texture_input, clamp(uv + vec2(  0.0,  t.y), lo, hi));
-  c += texture(u_texture_input, clamp(uv + vec2(  0.0, -t.y), lo, hi));
-  c += texture(u_texture_input, clamp(uv + vec2( t.x,   t.y), lo, hi));
-  c += texture(u_texture_input, clamp(uv + vec2(-t.x,   t.y), lo, hi));
-  c += texture(u_texture_input, clamp(uv + vec2( t.x,  -t.y), lo, hi));
-  c += texture(u_texture_input, clamp(uv + vec2(-t.x,  -t.y), lo, hi));
-  return c / 10.0;
-}
 
 void main() {
   vec2 uv = FlutterFragCoord().xy / u_size;
@@ -36,7 +19,6 @@ void main() {
 #endif
 
   vec2 size = u_size;
-  float minSide = min(size.x, size.y);
   vec2 pc = (uv - 0.5) * size;
 
   // 椭圆等值线归一化（宽胶囊里也能从中心到四边连续渐变）
@@ -53,12 +35,12 @@ void main() {
   float ca = (0.003 * bend + 0.0003) * (u_strength * 2.4);
   vec2 off = dir * ca;
 
-  // 背景先柔和模糊，再做分通道采样（色散）
-  float bp = u_blur * minSide;
+  vec2 lo = vec2(0.001);
+  vec2 hi = vec2(0.999);
   vec3 col;
-  col.r = blur9(suv + off, bp).r;
-  col.g = blur9(suv, bp).g;
-  col.b = blur9(suv - off, bp).b;
+  col.r = texture(u_texture_input, clamp(suv + off, lo, hi)).r;
+  col.g = texture(u_texture_input, clamp(suv, lo, hi)).g;
+  col.b = texture(u_texture_input, clamp(suv - off, lo, hi)).b;
 
   frag_color = vec4(col, 1.0);
 }

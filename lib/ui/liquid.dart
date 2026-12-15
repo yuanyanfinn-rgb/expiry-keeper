@@ -75,12 +75,18 @@ class LiquidGlass extends StatelessWidget {
       final mh = constraints.maxHeight.isFinite ? constraints.maxHeight : 48.0;
       final minSide = mw < mh ? mw : mh;
       final rRatio = (radius / (minSide <= 0 ? 1.0 : minSide)).clamp(0.0, 0.5);
-      // Impeller: 走 GLSL 折射（字被玻璃挤歪）；Skia/测试环境: 回退模糊+饱和
-      final glassFilter = makeLiquidFilter(strength: 0.38, radiusRatio: rRatio, zoom: 1.04, blur: 0.07) ??
-          ui.ImageFilter.compose(
-            outer: _saturation(1.55),
-            inner: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-          );
+      // Impeller: GLSL 折射 + 外层原生模糊（先弯后糊，玻璃后内容变雾不压字）
+      // Skia / 测试环境: 回退「饱和 + 模糊」
+      final shaderFilter = makeLiquidFilter(strength: 0.38, radiusRatio: rRatio, zoom: 1.04);
+      final glassFilter = shaderFilter != null
+          ? ui.ImageFilter.compose(
+              outer: ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+              inner: shaderFilter,
+            )
+          : ui.ImageFilter.compose(
+              outer: _saturation(1.55),
+              inner: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+            );
       final body = ClipRRect(
         borderRadius: br,
         child: BackdropFilter(
@@ -202,15 +208,16 @@ class LiquidGlass extends StatelessWidget {
           borderRadius: br,
           boxShadow: shadow
               ? [
+                  // 投影要小：大了会被玻璃的 blur 采样成“云斑/脏块”
                   BoxShadow(
-                    color: base.withValues(alpha: isNeutral ? 0.16 : 0.36),
-                    blurRadius: 16,
-                    offset: const Offset(0, 8),
-                    spreadRadius: -4,
+                    color: base.withValues(alpha: isNeutral ? 0.09 : 0.20),
+                    blurRadius: 12,
+                    offset: const Offset(0, 5),
+                    spreadRadius: -6,
                   ),
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.07),
-                    blurRadius: 3,
+                    color: Colors.black.withValues(alpha: 0.04),
+                    blurRadius: 2,
                     offset: const Offset(0, 1),
                   ),
                 ]
