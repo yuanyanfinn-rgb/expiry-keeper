@@ -73,10 +73,18 @@ class _RootPageState extends State<RootPage> {
         animation: store,
         builder: (_, __) => IndexedStack(
           index: index,
+          // 注意：这里故意不用 const。const 构造每次返回同一个实例，
+          // Flutter 判定 widget 未变会跳过 rebuild，导致数据改了界面不刷新
+          // （v1.3 修过的 bug，别“优化”回去）。
+          // ignore: prefer_const_literals_to_create_immutables
           children: [
+            // ignore: prefer_const_constructors
             HomePage(),
+            // ignore: prefer_const_constructors
             MaterialsPage(),
+            // ignore: prefer_const_constructors
             LogPage(),
+            // ignore: prefer_const_constructors
             SettingsPage(),
           ],
         ),

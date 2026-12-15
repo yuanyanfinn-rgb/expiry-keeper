@@ -272,7 +272,7 @@ Future<bool?> showConfirmSheet(BuildContext context, ParsedCode p) async {
               const SizedBox(height: 10),
               _label('或选择已有物料'),
               DropdownButtonFormField<String>(
-                value: pickedId,
+                initialValue: pickedId,
                 decoration: const InputDecoration(border: OutlineInputBorder()),
                 items: [
                   const DropdownMenuItem(value: null, child: Text('— 不选 —')),
@@ -392,7 +392,7 @@ Future<void> showManualSheet(BuildContext context) async {
               ]),
               _label('物料'),
               DropdownButtonFormField<String>(
-                value: matId,
+                initialValue: matId,
                 decoration: const InputDecoration(border: OutlineInputBorder()),
                 items: store.materials
                     .map((m) => DropdownMenuItem(value: m.id, child: Text(m.name)))
@@ -503,7 +503,7 @@ Future<void> showDoneSheet(BuildContext context, ExpiryRecord r) async {
               const SizedBox(height: 12),
               _label('处理方式'),
               DropdownButtonFormField<String>(
-                value: act,
+                initialValue: act,
                 decoration: const InputDecoration(border: OutlineInputBorder()),
                 items: const [
                   DropdownMenuItem(value: '已用掉', child: Text('已用掉')),
