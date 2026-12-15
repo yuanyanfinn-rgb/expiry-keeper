@@ -192,7 +192,7 @@ Future<void> showManualSheet(BuildContext context) async {
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setSt) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom + MediaQuery.of(ctx).viewPadding.bottom),
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
           child: Column(
@@ -288,7 +288,7 @@ Future<void> showDoneSheet(BuildContext context, ExpiryRecord r) async {
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setSt) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom + MediaQuery.of(ctx).viewPadding.bottom),
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
           child: Column(

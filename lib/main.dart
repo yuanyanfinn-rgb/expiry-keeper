@@ -6,6 +6,9 @@ import 'scan.dart';
 import 'store.dart';
 import 'ui/liquid.dart';
 
+/// 界面显示的版本（发版时与 pubspec.yaml 的 version 同步）
+const kAppVersion = '1.9.1';
+
 final store = Store();
 
 void main() async {

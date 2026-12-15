@@ -236,7 +236,7 @@ class SettingsPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('设置', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 4, 14, 40),
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 120),
         children: [
           _section('门店'),
           _item('店名', store.shop.isEmpty ? '未设置' : store.shop, () => _editText(context, '店名', store.shop, (v) {
@@ -272,7 +272,7 @@ class SettingsPage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('效期管家 v1.0（Flutter 原生版）', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                Text('效期管家 v$kAppVersion', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
                 const SizedBox(height: 4),
                 Text('数据存在本机，不上传服务器。共 ${store.records.length} 条记录、${store.materials.length} 个物料。',
                     style: const TextStyle(fontSize: 11.5, color: Colors.black45)),
