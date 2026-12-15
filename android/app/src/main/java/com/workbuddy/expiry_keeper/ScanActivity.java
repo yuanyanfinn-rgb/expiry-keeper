@@ -70,6 +70,25 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
     private volatile boolean decoding = false;
     private volatile boolean released = false;
     private int frameCount = 0;
+    private int frameIndex = 0;
+    private byte[][] previewBuffers;
+    private int previewWidth = 0, previewHeight = 0;
+
+    /** 短边比例轮转的裁切档位（中心正方形窗口）；最后 1.0 = 整幅兜底。 */
+    private static final double[] CROP_RATIOS = {0.62, 0.40, 0.26, 0.16, 0.10, 1.0};
+
+    private static final Map<DecodeHintType, Object> HINTS_FAST;
+    private static final Map<DecodeHintType, Object> HINTS_HARD;
+    static {
+        Map<DecodeHintType, Object> f = new EnumMap<DecodeHintType, Object>(DecodeHintType.class);
+        f.put(DecodeHintType.POSSIBLE_FORMATS, java.util.Collections.singletonList(BarcodeFormat.QR_CODE));
+        HINTS_FAST = java.util.Collections.unmodifiableMap(f);
+
+        Map<DecodeHintType, Object> h = new EnumMap<DecodeHintType, Object>(DecodeHintType.class);
+        h.put(DecodeHintType.POSSIBLE_FORMATS, java.util.Collections.singletonList(BarcodeFormat.QR_CODE));
+        h.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
+        HINTS_HARD = java.util.Collections.unmodifiableMap(h);
+    }
 
     private TextView counterView;
     private View cardBox;
@@ -353,6 +372,16 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             }
             if (best != null) p.setPreviewSize(best.width, best.height);
 
+            try {
+                List<int[]> ranges = p.getSupportedPreviewFpsRange();
+                int[] pick = null;
+                for (int[] r : ranges) {
+                    if (r == null || r.length < 2) continue;
+                    if (pick == null || r[0] > pick[0] || (r[0] == pick[0] && r[1] > pick[1])) pick = r;
+                }
+                if (pick != null) p.setPreviewFpsRange(pick[0], pick[1]);
+            } catch (Exception ignored) { }
+
             List<String> focusModes = p.getSupportedFocusModes();
             if (focusModes != null && focusModes.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)) {
                 p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
@@ -363,7 +392,15 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             camera.setParameters(p);
             camera.setDisplayOrientation(90);
             camera.setPreviewDisplay(holder);
-            camera.setPreviewCallback(this);
+
+            Camera.Size ps = p.getPreviewSize();
+            previewWidth = ps.width;
+            previewHeight = ps.height;
+            int bufSize = previewWidth * previewHeight * 3 / 2;
+            previewBuffers = new byte[][]{new byte[bufSize], new byte[bufSize]};
+            camera.setPreviewCallbackWithBuffer(this);
+            camera.addCallbackBuffer(previewBuffers[0]);
+            camera.addCallbackBuffer(previewBuffers[1]);
             camera.startPreview();
         } catch (Exception e) {
             Log.e(TAG, "startCamera failed", e);
@@ -378,6 +415,13 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             try {
                 camera.stopPreview();
                 camera.setPreviewDisplay(holder);
+                if (previewBuffers != null && previewWidth > 0) {
+                    // 用新数组：避免同一个 byte[] 被重复放回相机队列（会被两次覆盖写）
+                    int n = previewWidth * previewHeight * 3 / 2;
+                    previewBuffers = new byte[][]{new byte[n], new byte[n]};
+                    camera.addCallbackBuffer(previewBuffers[0]);
+                    camera.addCallbackBuffer(previewBuffers[1]);
+                }
                 camera.startPreview();
             } catch (Exception ignored) { }
         }
@@ -401,9 +445,13 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
 
     @Override
     public void onPreviewFrame(byte[] data, Camera cam) {
-        if (decoding || released || data == null || cam == null) return;
+        if (data == null || cam == null) return;
+        if (decoding || released) {
+            try { cam.addCallbackBuffer(data); } catch (Exception ignored) { }
+            return;
+        }
         decoding = true;
-        workerHandler.post(new DecodingJob(data.clone(), cam));
+        workerHandler.post(new DecodingJob(data, cam));
     }
 
     // ---------------------------------------------------------------- Decode
@@ -412,12 +460,13 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         private final byte[] data;
         private final int width;
         private final int height;
+        private final Camera cam;
 
-        DecodingJob(byte[] data, Camera cam) {
+        DecodingJob(byte[] data, Camera camera) {
             this.data = data;
-            Camera.Size s = cam.getParameters().getPreviewSize();
-            this.width = s.width;
-            this.height = s.height;
+            this.cam = camera;
+            this.width = previewWidth;
+            this.height = previewHeight;
         }
 
         @Override
@@ -432,6 +481,16 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
                 handleHit(text);
             }
             decoding = false;
+            final byte[] bufToRecycle = data;
+            final Camera c = cam;
+            uiHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (c != null) c.addCallbackBuffer(bufToRecycle);
+                    } catch (Exception ignored) { }
+                }
+            });
             if (!released && ++frameCount == 60 && items.isEmpty()) {
                 uiHandler.post(new Runnable() {
                     @Override
@@ -572,67 +631,58 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         }
     }
 
+    /**
+     * 不旋转：zxing 对方向鲁棒（基准实测 0/90/180/270 全中），直接喂原始横向帧。
+     * 每帧只解一档（6 帧覆盖全部）：先快速 Hybrid(无 TRY_HARDER)，miss 才重试。
+     */
     private String decode(byte[] data, int width, int height) {
-        byte[] rotated = new byte[data.length];
-        for (int y = 0; y < height; y++) {
-            int base = y * width;
-            for (int x = 0; x < width; x++) {
-                rotated[x * height + height - y - 1] = data[base + x];
-            }
+        int w = width, h = height;
+        double ratio = CROP_RATIOS[(frameIndex++) % CROP_RATIOS.length];
+
+        int left, top, cw, ch;
+        if (ratio >= 0.999) {
+            left = 0; top = 0; cw = w; ch = h;
+        } else {
+            int side = (int) (Math.min(w, h) * ratio);
+            cw = side; ch = side;
+            left = (w - cw) / 2; top = (h - ch) / 2;
         }
-        int w = height;
-        int h = width;
 
-        Map<DecodeHintType, Object> hints = new EnumMap<DecodeHintType, Object>(DecodeHintType.class);
-        hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
-        hints.put(DecodeHintType.POSSIBLE_FORMATS, Arrays.asList(BarcodeFormat.QR_CODE));
-
-        int[][] crops = new int[][]{
-                {0, 0, w, h},
-                {(int) (w * 0.225), (int) (h * 0.225), (int) (w * 0.55), (int) (h * 0.55)},
-                {(int) (w * 0.33), (int) (h * 0.33), (int) (w * 0.34), (int) (h * 0.34)}
-        };
-
-        for (int i = 0; i < crops.length; i++) {
-            int left = crops[i][0], top = crops[i][1];
-            int cw = crops[i][2], ch = crops[i][3];
-            if (left + cw > w) cw = w - left;
-            if (top + ch > h) ch = h - top;
-            byte[] upscaled = null;
-            int outW = cw, outH = ch;
-            if (cw < 700) {
-                float k = 700f / cw;
-                outW = (int) (cw * k);
-                outH = (int) (ch * k);
-                upscaled = upscale(rotated, w, h, left, top, cw, ch, outW, outH);
-            }
-            try {
-                PlanarYUVLuminanceSource src;
-                if (upscaled != null) {
-                    src = new PlanarYUVLuminanceSource(upscaled, outW, outH, 0, 0, outW, outH, false);
-                } else {
-                    src = new PlanarYUVLuminanceSource(rotated, w, h, left, top, cw, ch, false);
-                }
-                String r = tryDecode(src, hints);
-                if (r != null) return r;
-            } catch (Throwable t) {
-                Log.w(TAG, "crop " + i + " failed: " + t.getMessage());
-            }
+        byte[] upscaled = null;
+        int outW = cw, outH = ch;
+        if (cw < 700) {
+            float k = 700f / cw;
+            outW = (int) (cw * k);
+            outH = (int) (ch * k);
+            upscaled = upscale(data, w, h, left, top, cw, ch, outW, outH);
         }
-        return null;
+        try {
+            PlanarYUVLuminanceSource src;
+            if (upscaled != null) {
+                src = new PlanarYUVLuminanceSource(upscaled, outW, outH, 0, 0, outW, outH, false);
+            } else {
+                src = new PlanarYUVLuminanceSource(data, w, h, left, top, cw, ch, false);
+            }
+            String r = decodeWith(src, HINTS_FAST, false);
+            if (r != null) return r;
+            return decodeWith(src, HINTS_HARD, true);
+        } catch (Throwable t) {
+            Log.w(TAG, "decode failed: " + t.getMessage());
+            return null;
+        }
     }
 
-    private String tryDecode(PlanarYUVLuminanceSource src, Map<DecodeHintType, Object> hints) {
+    private String decodeWith(PlanarYUVLuminanceSource src, Map<DecodeHintType, Object> hints, boolean alsoGlobal) {
         try {
-            BinaryBitmap bmp = new BinaryBitmap(new HybridBinarizer(src));
-            Result r = new QRCodeReader().decode(bmp, hints);
+            Result r = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(src)), hints);
             if (r != null && r.getText() != null) return r.getText();
         } catch (Throwable ignored) { }
-        try {
-            BinaryBitmap bmp = new BinaryBitmap(new GlobalHistogramBinarizer(src));
-            Result r = new QRCodeReader().decode(bmp, hints);
-            if (r != null && r.getText() != null) return r.getText();
-        } catch (Throwable ignored) { }
+        if (alsoGlobal) {
+            try {
+                Result r = new QRCodeReader().decode(new BinaryBitmap(new GlobalHistogramBinarizer(src)), hints);
+                if (r != null && r.getText() != null) return r.getText();
+            } catch (Throwable ignored) { }
+        }
         return null;
     }
 
