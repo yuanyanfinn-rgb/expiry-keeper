@@ -63,11 +63,11 @@ class LiquidGlass extends StatelessWidget {
     final fg = isNeutral ? const Color(0xFF1B2430) : Colors.white;
 
     final fillTop = isNeutral
-        ? Colors.white.withValues(alpha: 0.38)
-        : Color.lerp(base, Colors.white, 0.24)!.withValues(alpha: 0.70);
+        ? Colors.white.withValues(alpha: 0.24)
+        : Color.lerp(base, Colors.white, 0.24)!.withValues(alpha: 0.58);
     final fillBottom = isNeutral
-        ? Colors.white.withValues(alpha: 0.16)
-        : Color.lerp(base, Colors.black, 0.14)!.withValues(alpha: 0.54);
+        ? Colors.white.withValues(alpha: 0.08)
+        : Color.lerp(base, Colors.black, 0.14)!.withValues(alpha: 0.42);
 
     return LayoutBuilder(builder: (context, constraints) {
       // 用组件实际尺寸推算「圆角 / 短边」比例（GLSL 折射用）
@@ -177,6 +177,10 @@ class LiquidGlass extends StatelessWidget {
                   fontSize: compact ? 13 : 15,
                   letterSpacing: 0.2,
                   decoration: TextDecoration.none,
+                  // 有色玻璃变薄后，白字加一点投影保证可读（中性玻璃深字不需要）
+                  shadows: isNeutral
+                      ? null
+                      : const [Shadow(color: Color(0x66000000), blurRadius: 6, offset: Offset(0, 1))],
                 ),
                 child: IconTheme(
                   data: IconThemeData(color: fg, size: compact ? 16 : 18),
