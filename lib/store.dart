@@ -8,9 +8,13 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
+import 'seed_materials.dart';
 
 const _kStoreKey = 'expiry.v1';
 const _kInitKey = 'expiry.initialized';
+const _kSeedRevKey = 'expiry.seed.rev';
+/// 内置物料清单版本：每次调整 seed_materials.dart 时 +1，触发老用户自动补全
+const kSeedRevision = 1;
 
 class Store extends ChangeNotifier {
   List<MaterialItem> materials = [];
@@ -68,19 +72,54 @@ class Store extends ChangeNotifier {
       materials = _seed();
       await save();
     }
+
+    // 内置物料清单补全（首次/升级各跑一次，幂等）
+    final seedRev = sp.getInt(_kSeedRevKey) ?? 0;
+    if (seedRev < kSeedRevision) {
+      _mergeSeedMaterials();
+      await sp.setInt(_kSeedRevKey, kSeedRevision);
+      await save();
+    }
+
     _normalize();
     loading = false;
     notifyListeners();
   }
 
-  List<MaterialItem> _seed() => [
-        MaterialItem(id: _uid(), name: '咖啡豆（开封）', category: '咖啡', location: '吧台'),
-        MaterialItem(id: _uid(), name: '牛奶', category: '乳品', location: '冷藏'),
-        MaterialItem(id: _uid(), name: '新奶C（含赤砂糖）', category: '乳品', location: '冷藏'),
-        MaterialItem(id: _uid(), name: '淡奶油（开封）', category: '乳品', location: '冷藏'),
-        MaterialItem(id: _uid(), name: '糖浆（开封）', category: '辅料', location: '常温'),
-        MaterialItem(id: _uid(), name: '茶底', category: '茶饮', location: '冷藏'),
-      ];
+  List<MaterialItem> _seed() => kSeedMaterials
+      .map((e) => MaterialItem(
+            id: _uid(),
+            name: (e['name'] ?? '').trim(),
+            materialCode: (e['code'] ?? '').trim(),
+          ))
+      .where((m) => m.name.isNotEmpty && m.materialCode.isNotEmpty)
+      .toList();
+
+  /// 把内置物料清单补进当前物料库（幂等，升级时自动补齐）：
+  /// - 已有【同物料码】→ 跳过
+  /// - 已有【同名但没填码】→ 补上物料码（旧数据迁移）
+  /// - 否则 → 新增
+  void _mergeSeedMaterials() {
+    for (final e in kSeedMaterials) {
+      final name = (e['name'] ?? '').trim();
+      final code = (e['code'] ?? '').trim();
+      if (name.isEmpty || code.isEmpty) continue;
+      if (materialByCode(code) != null) continue;
+
+      MaterialItem? same;
+      for (final m in materials) {
+        if (m.name == name) {
+          same = m;
+          break;
+        }
+      }
+      if (same != null) {
+        if (same.materialCode.trim().isEmpty) same.materialCode = code;
+        continue;
+      }
+      materials.add(MaterialItem(id: _uid(), name: name, materialCode: code));
+    }
+  }
 
   /// 清洗异常历史数据：效期读不出来的标为 invalid，从首页摘出去
   void _normalize() {
