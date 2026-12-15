@@ -6,7 +6,7 @@
 build/
 .flutter-plugins
 .flutter-plugins-dependencies
-pubspec.lock
+# 注解：pubspec.lock 故意不忽略 —— 应用型项目要锁定依赖版本
 
 # ---- Android ----
 android/.gradle/

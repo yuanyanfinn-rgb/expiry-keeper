@@ -2,66 +2,134 @@
 
 门店物料效期管理 App：扫标签二维码即入账，按到期时间四档分级提醒，可连续扫多张并实时显示是否过期。
 
-- **平台**：Android / iOS（Flutter 一套代码，`ios/` 已就绪，需在 macOS 上 `flutter build ipa`）
+- **平台**：Android / iOS（Flutter 一套代码，`ios/` 已就绪）
 - **数据**：全部存本机（SharedPreferences），不上传服务器，飞行模式可用
-- **扫码**：原生 Camera + zxing（纯 Java，不依赖 Google Play 服务）
+- **扫码**：原生 Camera + zxing（纯 Java，**不依赖 Google Play 服务**，国产机可用）
 
-## 功能
+---
 
-| 模块 | 说明 |
-|---|---|
-| 连续扫码 | 扫到即入账，相机不停；同一标签 3 秒内重复忽略；顶部累计「已扫 N 件」，点完成一次入库 |
-| 实时过期提示 | 命中后浮出结果卡：🔴 已过期 / 🟠 24 小时内 / 🔵 3 天内 / 🟢 正常，含物料名、效期、剩余时间；过期用低沉提示音 |
-| 四档分级 | 首页按 已过期 / 24 小时内 / 3 天内 / 正常 分组，顶部横幅点名最紧急的一件，阈值可配 |
-| 物料建档 | 按标签第 5 段「模板号」认物；扫到未建档模板时引导建档，建档后此前记录自动归到该物料 |
-| 台帐 | 在库 / 已处理 / 全部 筛选，支持备注、操作人 |
-| 导出 | 台帐一键复制 CSV，可直接粘贴到 Excel（含 BOM 兼容） |
-| 处理登记 | 已用掉 / 已废弃 / 退回仓库 / 其他，可撤销恢复 |
+## 拉取后直接构建（3 步）
+
+### 前置要求
+
+| 组件 | 版本 | 说明 |
+|---|---|---|
+| Flutter SDK | **3.50.3**（Dart 3.14.3） | 其它 3.5x 版本一般也可 |
+| JDK | **17** | Android Gradle Plugin 要求 |
+| Android SDK | Platform 36 + Build-Tools 36 | 缺少时 Flutter 会自动下载 |
+| 设备 | Android 5.0+ | 真机开 USB 调试，或模拟器 |
+
+检查环境：
+
+```bash
+flutter --version        # 应为 3.50.3
+flutter doctor           # Android toolchain 应为绿色对勾
+java -version            # 应为 17.x
+```
+
+### 构建
+
+```bash
+git clone https://github.com/yuanyanfinn-rgb/expiry-keeper.git
+cd expiry-keeper
+
+flutter pub get
+flutter build apk --release --target-platform android-arm64
+```
+
+产物：`build/app/outputs/flutter-apk/app-release.apk`
+
+> **签名**：仓库里**不包含**签名密钥。没有 `android/key.properties` 时，release 构建会退回
+> **debug 签名** —— 可以安装和测试，但不能用于已发布版本的覆盖升级。要出正式包见「正式签名」。
+
+### 调试运行
+
+```bash
+flutter run               # 连上设备后直接装；改代码热重载
+flutter test              # 跑 5 项自动化测试（约 3 秒）
+flutter analyze           # 静态检查（当前 0 error / 0 warning）
+```
+
+### 国内网络（可选）
+
+构建前设置镜像环境变量（各平台设置方式不同，见 Flutter 官方文档）：
+
+- `PUB_HOSTED_URL=https://pub.flutter-io.cn`
+- `FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn`
+
+Gradle 发行版与 Maven 仓库**已经**指向国内镜像（腾讯云 + 阿里云），写在
+`android/gradle/wrapper/gradle-wrapper.properties` 与 `android/settings.gradle.kts` 里，无需另外配置。
+在海外构建如觉得镜像慢，把这几处换回官方源即可。
+
+---
+
+## 正式签名（可选）
+
+1. 生成自己的密钥（一次性）：
+
+   ```bash
+   keytool -genkeypair -v -keystore my-release.jks -alias expiry \
+     -keyalg RSA -keysize 2048 -validity 10000
+   ```
+
+2. 在 `android/key.properties` 写入（该文件已被 `.gitignore` 忽略，不会提交）：
+
+   ```properties
+   storePassword=你的密码
+   keyPassword=你的密码
+   keyAlias=expiry
+   storeFile=绝对路径/my-release.jks
+   ```
+
+3. 重新执行 `flutter build apk --release`，会**自动**使用该密钥签名。
+
+> 密钥丢失后无法覆盖升级（只能卸载重装、清数据）。请离线备份 `my-release.jks` 与密码。
+
+---
+
+## 仓库结构
+
+```
+lib/                        Dart 业务（界面 + 数据）
+  main.dart                 入口、RootPage(IndexedStack)、首页
+  scan.dart                 连续扫码流程、确认/手动录入/处理弹层
+  pages.dart                物料 / 台帐 / 设置、可复用的物料编辑器
+  store.dart                数据仓库（SharedPreferences 持久化 + 业务）
+  models.dart               二维码解析、效期分级、格式化、CSV
+android/
+  app/src/main/java/com/workbuddy/expiry_keeper/ScanActivity.java   原生扫码页（Camera + zxing）
+  app/src/main/java/com/google/zxing/                              zxing-core 3.5.3 源码（Apache-2.0，随仓库携带便于离线构建）
+  app/src/main/kotlin/.../MainActivity.kt                         MethodChannel 桥（expiry/scan）
+  app/src/main/AndroidManifest.xml                                CAMERA 权限、ScanActivity 注册
+ios/                       iOS 工程（同一份 Dart，macOS 上 flutter build ipa）
+test/                      自动化测试
+```
+
+> 扫码识别下限实测约 **100 像素/二维码**。原生扫码页因此做三档裁切 + 上采样（整幅 / 中心 55% / 中心 34%），
+> 并同时尝试 Hybrid 与 GlobalHistogram 两种二值化器。
+
+---
 
 ## 标签二维码格式
 
 门店标签为明文分隔串，5 段：
 
 ```
-ID*类型*时间*份数*模板号
 1704069127987780401*2*26-12-06 18:43*1*083
+ID                    *类型*效期时间      *份数*模板号
 ```
 
 | 段 | 含义 | 用途 |
 |---|---|---|
-| 1 | 标签 ID（19 位） | 每条唯一，仅用于查重 |
-| 2 | 类型码 | 保存备用 |
-| 3 | 时间（`yy-MM-dd HH:mm`） | **效期**，界面显示的主体 |
+| 1 | 标签 ID（19 位） | 每条唯一，查重用 |
+| 2 | 类型码 | 备用 |
+| 3 | 时间 `yy-MM-dd HH:mm` | **效期**（界面主体） |
 | 4 | 份数 | 默认入库数量 |
-| 5 | 打印模板号 | **认物依据**（同店同品项固定，如 083 = 咖啡豆） |
+| 5 | 打印模板号 | **认物依据**（门店同品项固定，如 083 = 咖啡豆） |
 
-解析是严格的：月份/日/时越界会拒绝（避免 `Date` 把 `13 月 45 日` 静默滚动成合法日期）。
+解析采用严格校验：月/日/时越界直接拒绝，避免 `Date` 把 `13 月 45 日` 静默滚动成合法日期。
 
-## 技术栈
-
-| 层 | 语言 | 目录 |
-|---|---|---|
-| 界面与业务 | Dart（Flutter 3.50） | `lib/` |
-| 扫码页 | Java（Camera + zxing-core 3.5.3） | `android/app/src/main/java/com/workbuddy/expiry_keeper/ScanActivity.java` |
-| 原生桥 | Kotlin（MethodChannel `expiry/scan`） | `android/app/src/main/kotlin/.../MainActivity.kt` |
-
-扫码识别下限实测约 **100 像素/二维码**，因此原生侧做了三档裁切 + 上采样（整幅 / 中心 55% / 中心 34%），并同时尝试 Hybrid 与 GlobalHistogram 两种二值化器。
-
-## 构建
-
-```bash
-flutter pub get
-flutter build apk --release --target-platform android-arm64
-# iOS（需 macOS + Xcode）
-flutter build ipa --release
-```
-
-国内网络建议设置：
-
-```bash
-export PUB_HOSTED_URL=https://pub.flutter-io.cn
-export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn
-```
+---
 
 ## 测试
 
@@ -69,10 +137,35 @@ export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn
 flutter test
 ```
 
-覆盖：删除物料后重启不复活、删空后重启不重灌预置物料、界面即时刷新（增/删）、建档后旧记录自动认领。
+覆盖 5 项：删除物料后重启不复活、删空后重启不重灌预置物料、界面即时刷新（增/删）、建档后旧记录自动认领。
 
-## 注意
+---
 
-- 物料认的是**模板号**，不是标签 ID。首次扫到新模板号时需建档（App 会引导），之后同模板自动认出。
-- 数据在本机，换机请用备份；卸载会清空数据。
-- 本仓库不含签名密钥与构建产物，正式包请自行生成 keystore。
+## 功能一览
+
+| 模块 | 说明 |
+|---|---|
+| 连续扫码 | 扫到即入账、相机不停；同标签 3 秒冷却、本次重复不计数；顶部累计「已扫 N 件」 |
+| 实时过期提示 | 扫到即浮出结果卡：已过期(红) / 24h 内(橙) / 3 天内(蓝) / 正常(绿)；过期用低沉提示音 |
+| 四档分级 | 首页分组 + 顶部横幅点名最紧急的一件，阈值（24h / 72h）可配 |
+| 按模板号认物 | 扫到未建档模板 → 完成后引导建档（预填模板号），建档后历史记录自动认领 |
+| 台帐 | 在库 / 已处理 / 全部；处理登记（已用掉/废弃/退回/其他，可撤销） |
+| 导出 | 一键复制 CSV（带 BOM，粘 Excel 不乱码） |
+
+---
+
+## 常见问题
+
+**Q：构建报 `Kotlin ... Could not close incremental caches`？**
+Windows 文件句柄被占用。关掉再开的 Android Studio / Gradle 守护进程，重跑 `flutter clean && flutter build apk --release`。
+工程已设 `kotlin.incremental=false`，一般不会再遇到。
+
+**Q：扫不到码？**
+① 距离 10–15cm 让二维码填满取景框；② 标签码印制发虚或过小（实测需 ≥100 像素）无法识别，改用手动录入；
+③ 确认相机权限已授予。
+
+**Q：换了电脑 / 重装后数据没了？**
+数据在本机 SharedPreferences，不联网同步。换机需自行备份。
+
+**Q：iOS 怎么构建？**
+需要 macOS + Xcode：`flutter build ipa --release`。Windows 上无法编译 iOS。
