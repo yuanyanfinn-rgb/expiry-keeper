@@ -63,11 +63,11 @@ class LiquidGlass extends StatelessWidget {
     final fg = isNeutral ? const Color(0xFF1B2430) : Colors.white;
 
     final fillTop = isNeutral
-        ? Colors.white.withValues(alpha: 0.24)
-        : Color.lerp(base, Colors.white, 0.24)!.withValues(alpha: 0.58);
+        ? Colors.white.withValues(alpha: 0.28)
+        : Color.lerp(base, Colors.white, 0.24)!.withValues(alpha: 0.62);
     final fillBottom = isNeutral
-        ? Colors.white.withValues(alpha: 0.08)
-        : Color.lerp(base, Colors.black, 0.14)!.withValues(alpha: 0.42);
+        ? Colors.white.withValues(alpha: 0.12)
+        : Color.lerp(base, Colors.black, 0.14)!.withValues(alpha: 0.46);
 
     return LayoutBuilder(builder: (context, constraints) {
       // 用组件实际尺寸推算「圆角 / 短边」比例（GLSL 折射用）
@@ -76,7 +76,7 @@ class LiquidGlass extends StatelessWidget {
       final minSide = mw < mh ? mw : mh;
       final rRatio = (radius / (minSide <= 0 ? 1.0 : minSide)).clamp(0.0, 0.5);
       // Impeller: 走 GLSL 折射（字被玻璃挤歪）；Skia/测试环境: 回退模糊+饱和
-      final glassFilter = makeLiquidFilter(strength: 0.55, radiusRatio: rRatio, zoom: 1.06) ??
+      final glassFilter = makeLiquidFilter(strength: 0.38, radiusRatio: rRatio, zoom: 1.04, blur: 0.07) ??
           ui.ImageFilter.compose(
             outer: _saturation(1.55),
             inner: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),

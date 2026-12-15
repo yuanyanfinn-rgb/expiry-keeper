@@ -33,6 +33,7 @@ ui.ImageFilter? makeLiquidFilter({
   required double strength,
   required double radiusRatio,
   required double zoom,
+  double blur = 0.07,
 }) {
   final p = liquidProgram;
   if (p == null || !ui.ImageFilter.isShaderFilterSupported) {
@@ -42,12 +43,13 @@ ui.ImageFilter? makeLiquidFilter({
     }
     return null;
   }
-  final key = '${strength.toStringAsFixed(2)}_${radiusRatio.toStringAsFixed(3)}_${zoom.toStringAsFixed(2)}';
+  final key = '${strength.toStringAsFixed(2)}_${radiusRatio.toStringAsFixed(3)}_${zoom.toStringAsFixed(2)}_${blur.toStringAsFixed(3)}';
   final fs = _shaderCache.putIfAbsent(key, () {
     final s = p.fragmentShader();
     s.setFloat(2, strength);
     s.setFloat(3, radiusRatio);
     s.setFloat(4, zoom);
+    s.setFloat(5, blur);
     return s;
   });
   return ui.ImageFilter.shader(fs, filterQuality: ui.FilterQuality.medium);
