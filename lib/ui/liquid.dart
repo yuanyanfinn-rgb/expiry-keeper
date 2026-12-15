@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -37,6 +38,7 @@ class LiquidGlass extends StatelessWidget {
     this.compact = false,
     this.pressed = false,
     this.shadow = true,
+    this.blur = 16,
   });
 
   final Widget child;
@@ -48,103 +50,131 @@ class LiquidGlass extends StatelessWidget {
   final bool pressed;
   final bool shadow;
 
+  /// 背景模糊强度（Apple Liquid Glass：底下的内容要透进来、被柔化提亮）
+  final double blur;
+
   @override
   Widget build(BuildContext context) {
     final base = color ?? liquidToneColor(tone);
     final isNeutral = tone == LiquidTone.neutral && color == null;
-    final top = isNeutral ? Colors.white.withValues(alpha: 0.88) : Color.lerp(base, Colors.white, 0.30)!;
-    final bottom = isNeutral ? Colors.white.withValues(alpha: 0.60) : Color.lerp(base, Colors.black, 0.12)!;
-    final fg = isNeutral ? const Color(0xFF1B2430) : Colors.white;
     final br = BorderRadius.circular(radius);
+    final fg = isNeutral ? const Color(0xFF1B2430) : Colors.white;
+
+    final fillTop = isNeutral
+        ? Colors.white.withValues(alpha: 0.66)
+        : Color.lerp(base, Colors.white, 0.24)!.withValues(alpha: 0.88);
+    final fillBottom = isNeutral
+        ? Colors.white.withValues(alpha: 0.40)
+        : Color.lerp(base, Colors.black, 0.14)!.withValues(alpha: 0.82);
 
     final body = ClipRRect(
       borderRadius: br,
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [top, bottom],
-                ),
-              ),
-            ),
-          ),
-          // 顶部镜面高光
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: compact ? 14 : 22,
-            child: IgnorePointer(
+      child: BackdropFilter(
+        // 先提亮/加饱和背景，再模糊 —— 玻璃后面透出来的颜色更鲜、更通透
+        filter: ui.ImageFilter.compose(
+          outer: _saturation(1.55),
+          inner: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+        ),
+        child: Stack(
+          children: [
+            // 半透明底色（带 tone 的染色玻璃）
+            Positioned.fill(
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.white.withValues(alpha: isNeutral ? 0.9 : 0.55),
-                      Colors.white.withValues(alpha: 0),
-                    ],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [fillTop, fillBottom],
                   ),
                 ),
               ),
             ),
-          ),
-          // 底部折射反光
-          Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            height: 9,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.bottomCenter,
-                    end: Alignment.topCenter,
-                    colors: [
-                      Colors.white.withValues(alpha: isNeutral ? 0.35 : 0.26),
-                      Colors.white.withValues(alpha: 0),
-                    ],
+            // 透镜高光：左上球形光斑（模拟厚玻璃的聚焦）
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(-0.55, -0.95),
+                      radius: 1.9,
+                      colors: [
+                        Colors.white.withValues(alpha: isNeutral ? 0.66 : 0.44),
+                        Colors.white.withValues(alpha: 0),
+                      ],
+                      stops: const [0, 0.62],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          // 边缘亮线
-          Positioned.fill(
-            child: IgnorePointer(
-              child: Container(
-                decoration: BoxDecoration(
-                  borderRadius: br,
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: isNeutral ? 0.95 : 0.42),
-                    width: 1.2,
+            // 顶部镜面亮带
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: compact ? 12 : 18,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.white.withValues(alpha: isNeutral ? 0.74 : 0.46),
+                        Colors.white.withValues(alpha: 0),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          Padding(
-            padding: padding,
-            child: DefaultTextStyle(
-              style: TextStyle(
-                color: fg,
-                fontWeight: FontWeight.w600,
-                fontSize: compact ? 13 : 15,
-                letterSpacing: 0.2,
-                decoration: TextDecoration.none,
-              ),
-              child: IconTheme(
-                data: IconThemeData(color: fg, size: compact ? 16 : 18),
-                child: child,
+            // 底部折射反光
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              height: 8,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.bottomCenter,
+                      end: Alignment.topCenter,
+                      colors: [
+                        Colors.white.withValues(alpha: isNeutral ? 0.30 : 0.22),
+                        Colors.white.withValues(alpha: 0),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-        ],
+            // 折射亮环：左上强高光弧 → 右下弱反光
+            Positioned.fill(
+              child: IgnorePointer(
+                child: CustomPaint(
+                  painter: _RimPainter(radius: radius, soft: !isNeutral),
+                ),
+              ),
+            ),
+            Padding(
+              padding: padding,
+              child: DefaultTextStyle(
+                style: TextStyle(
+                  color: fg,
+                  fontWeight: FontWeight.w600,
+                  fontSize: compact ? 13 : 15,
+                  letterSpacing: 0.2,
+                  decoration: TextDecoration.none,
+                ),
+                child: IconTheme(
+                  data: IconThemeData(color: fg, size: compact ? 16 : 18),
+                  child: child,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
 
@@ -175,6 +205,55 @@ class LiquidGlass extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 玻璃材质增强：饱和度矩阵
+ui.ColorFilter _saturation(double s) {
+  final inv = 1.0 - s;
+  const r = 0.2126, g = 0.7152, b = 0.0722;
+  return ui.ColorFilter.matrix(<double>[
+    r * inv + s, g * inv, b * inv, 0, 0,
+    r * inv, g * inv + s, b * inv, 0, 0,
+    r * inv, g * inv, b * inv + s, 0, 0,
+    0, 0, 0, 1, 0,
+  ]);
+}
+
+/// 折射亮环：环形扫掠渐变描边（左上亮弧、右下弱反光）
+class _RimPainter extends CustomPainter {
+  _RimPainter({required this.radius, this.soft = false});
+
+  final double radius;
+  final bool soft;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final rrect = RRect.fromRectAndRadius(
+      rect.deflate(0.8),
+      Radius.circular(radius),
+    );
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..shader = SweepGradient(
+        startAngle: -2.5,
+        endAngle: 3.8,
+        colors: [
+          Colors.white.withValues(alpha: soft ? 0.85 : 0.95),
+          Colors.white.withValues(alpha: 0.10),
+          Colors.white.withValues(alpha: 0.40),
+          Colors.white.withValues(alpha: 0.06),
+          Colors.white.withValues(alpha: soft ? 0.85 : 0.95),
+        ],
+        stops: const [0, 0.30, 0.50, 0.72, 1],
+      ).createShader(rect);
+    canvas.drawRRect(rrect, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _RimPainter old) =>
+      old.radius != radius || old.soft != soft;
 }
 
 /// 液态玻璃主按钮（press 弹性缩放 + 高光）
@@ -622,6 +701,71 @@ class _GlassTextState extends State<GlassText> {
       onTapCancel: () => setState(() => _down = false),
       onTap: widget.onPressed,
       child: widget.expand ? SizedBox(width: double.infinity, child: g) : g,
+    );
+  }
+}
+
+/// 底部导航的液态玻璃 Tab（独立胶囊：选中蓝玻璃、未选白玻璃）
+class LiquidTab extends StatefulWidget {
+  const LiquidTab({
+    super.key,
+    required this.icon,
+    required this.activeIcon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final IconData activeIcon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<LiquidTab> createState() => _LiquidTabState();
+}
+
+class _LiquidTabState extends State<LiquidTab> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _down = true),
+      onTapUp: (_) => setState(() => _down = false),
+      onTapCancel: () => setState(() => _down = false),
+      onTap: widget.onTap,
+      child: LiquidGlass(
+        tone: widget.selected ? LiquidTone.primary : LiquidTone.neutral,
+        radius: 20,
+        compact: true,
+        pressed: _down,
+        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AnimatedScale(
+              scale: widget.selected ? 1.10 : 1.0,
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutBack,
+              child: Icon(
+                widget.selected ? widget.activeIcon : widget.icon,
+                size: 21,
+              ),
+            ),
+            const SizedBox(height: 1),
+            Text(
+              widget.label,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

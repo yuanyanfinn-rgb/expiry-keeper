@@ -7,7 +7,7 @@ import 'store.dart';
 import 'ui/liquid.dart';
 
 /// 界面显示的版本（发版时与 pubspec.yaml 的 version 同步）
-const kAppVersion = '1.9.1';
+const kAppVersion = '1.10.0';
 
 final store = Store();
 
@@ -98,22 +98,58 @@ class _RootPageState extends State<RootPage> {
         tooltip: '扫码',
         onTap: () => startScanFlow(context),
       ),
+      // 液态玻璃导航：4 个独立玻璃胶囊 + 中间给扫码 FAB 留空
+      extendBody: true,
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
-      bottomNavigationBar: BottomAppBar(
-        shape: const CircularNotchedRectangle(),
-        notchMargin: 7,
-        color: Colors.white,
-        elevation: 12,
-        padding: EdgeInsets.zero,
-        child: SizedBox(
-          height: 60,
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
           child: Row(
             children: [
-              navItem(0, Icons.home_outlined, Icons.home, '首页'),
-              navItem(1, Icons.inventory_2_outlined, Icons.inventory_2, '物料'),
-              const SizedBox(width: 76),
-              navItem(2, Icons.receipt_long_outlined, Icons.receipt_long, '台帐'),
-              navItem(3, Icons.settings_outlined, Icons.settings, '设置'),
+              Expanded(
+                child: LiquidTab(
+                  key: const ValueKey('nav-0'),
+                  icon: Icons.home_outlined,
+                  activeIcon: Icons.home,
+                  label: '首页',
+                  selected: index == 0,
+                  onTap: () => setState(() => index = 0),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: LiquidTab(
+                  key: const ValueKey('nav-1'),
+                  icon: Icons.inventory_2_outlined,
+                  activeIcon: Icons.inventory_2,
+                  label: '物料',
+                  selected: index == 1,
+                  onTap: () => setState(() => index = 1),
+                ),
+              ),
+              const SizedBox(width: 68),
+              Expanded(
+                child: LiquidTab(
+                  key: const ValueKey('nav-2'),
+                  icon: Icons.receipt_long_outlined,
+                  activeIcon: Icons.receipt_long,
+                  label: '台帐',
+                  selected: index == 2,
+                  onTap: () => setState(() => index = 2),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: LiquidTab(
+                  key: const ValueKey('nav-3'),
+                  icon: Icons.settings_outlined,
+                  activeIcon: Icons.settings,
+                  label: '设置',
+                  selected: index == 3,
+                  onTap: () => setState(() => index = 3),
+                ),
+              ),
             ],
           ),
         ),
@@ -121,33 +157,6 @@ class _RootPageState extends State<RootPage> {
     );
   }
 
-  Widget navItem(int i, IconData icon, IconData activeIcon, String label) {
-    final selected = index == i;
-    final color = selected ? const Color(0xFF1A6DD6) : Colors.black45;
-    return Expanded(
-      child: InkWell(
-        key: ValueKey('nav-$i'),
-        onTap: () => setState(() => index = i),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            AnimatedScale(
-              scale: selected ? 1.12 : 1.0,
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOutBack,
-              child: Icon(selected ? activeIcon : icon, size: 22, color: color),
-            ),
-            const SizedBox(height: 2),
-            AnimatedDefaultTextStyle(
-              duration: const Duration(milliseconds: 180),
-              style: TextStyle(fontSize: 10.5, color: color, fontWeight: selected ? FontWeight.w600 : FontWeight.w400),
-              child: Text(label),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class HomePage extends StatelessWidget {
