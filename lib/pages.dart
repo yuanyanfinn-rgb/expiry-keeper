@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'main.dart';
 import 'models.dart';
 import 'scan.dart';
+import 'ui/liquid.dart';
 
 class MaterialsPage extends StatelessWidget {
   const MaterialsPage({super.key});
@@ -14,15 +15,9 @@ class MaterialsPage extends StatelessWidget {
       appBar: AppBar(
         title: const Text('物料', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
         actions: [
-          IconButton(
-            tooltip: '批量导入',
-            icon: const Icon(Icons.playlist_add),
-            onPressed: () => _import(context),
+          LiquidIconButton(icon: Icons.playlist_add, tooltip: '批量导入', onTap: () => _import(context),
           ),
-          IconButton(
-            tooltip: '新增',
-            icon: const Icon(Icons.add),
-            onPressed: () => _edit(context, null),
+          LiquidIconButton(icon: Icons.add, tooltip: '新增', onTap: () => _edit(context, null),
           ),
         ],
       ),
@@ -35,7 +30,10 @@ class MaterialsPage extends StatelessWidget {
               child: Center(child: Text('还没有物料，点右上角 + 新增')),
             ),
           for (final m in list)
-            Card(
+            EnterTransition(
+              key: ValueKey('mat-${m.id}'),
+              index: list.indexOf(m),
+              child: Card(
               elevation: 0,
               color: Colors.white,
               margin: const EdgeInsets.only(bottom: 8),
@@ -57,11 +55,14 @@ class MaterialsPage extends StatelessWidget {
                 onTap: () => _edit(context, m),
               ),
             ),
+            ),
           const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: () => _import(context),
-            icon: const Icon(Icons.playlist_add, size: 18),
-            label: const Text('批量导入物料清单'),
+          LiquidButton(
+            label: '批量导入物料清单',
+            icon: Icons.playlist_add,
+            tone: LiquidTone.neutral,
+            expand: false,
+            onTap: () => _import(context),
           ),
         ],
       ),
@@ -92,8 +93,8 @@ class MaterialsPage extends StatelessWidget {
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-          FilledButton(
+          GlassText(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          GlassFilled(
             onPressed: () async {
               var added = 0;
               for (final line in ctrl.text.split(RegExp(r'\r?\n'))) {
@@ -150,10 +151,7 @@ class _LogPageState extends State<LogPage> {
       appBar: AppBar(
         title: const Text('台帐', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
         actions: [
-          IconButton(
-            tooltip: '导出 CSV',
-            icon: const Icon(Icons.ios_share),
-            onPressed: () async {
+          LiquidIconButton(icon: Icons.ios_share, tooltip: '导出 CSV', onTap: () async {
               await copyToClipboard(recordsToCsv(list));
               if (!context.mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
@@ -167,14 +165,14 @@ class _LogPageState extends State<LogPage> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
-            child: SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'active', label: Text('在库')),
-                ButtonSegment(value: 'done', label: Text('已处理')),
-                ButtonSegment(value: 'all', label: Text('全部')),
+            child: LiquidSegmented(
+              options: const [
+                MapEntry('active', '在库'),
+                MapEntry('done', '已处理'),
+                MapEntry('all', '全部'),
               ],
-              selected: {filter},
-              onSelectionChanged: (s) => setState(() => filter = s.first),
+              value: filter,
+              onChanged: (v) => setState(() => filter = v),
             ),
           ),
           Expanded(
@@ -184,7 +182,10 @@ class _LogPageState extends State<LogPage> {
                 if (list.isEmpty)
                   const Padding(padding: EdgeInsets.symmetric(vertical: 48), child: Center(child: Text('没有记录'))),
                 for (final r in list)
-                  Card(
+                  EnterTransition(
+                    key: ValueKey('log-${r.id}'),
+                    index: list.indexOf(r),
+                    child: Card(
                     elevation: 0,
                     color: Colors.white,
                     margin: const EdgeInsets.only(bottom: 8),
@@ -216,6 +217,7 @@ class _LogPageState extends State<LogPage> {
                       ),
                       onTap: () => showDoneSheet(context, r),
                     ),
+                  ),
                   ),
               ],
             ),
@@ -313,8 +315,8 @@ class SettingsPage extends StatelessWidget {
         title: Text(title),
         content: TextField(controller: c, decoration: const InputDecoration(border: OutlineInputBorder())),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-          FilledButton(
+          GlassText(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          GlassFilled(
             onPressed: () {
               onSave(c.text.trim());
               store.save();
@@ -336,8 +338,8 @@ class SettingsPage extends StatelessWidget {
         title: Text(title),
         content: TextField(controller: c, keyboardType: TextInputType.number, decoration: const InputDecoration(border: OutlineInputBorder())),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-          FilledButton(
+          GlassText(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          GlassFilled(
             onPressed: () {
               final v = int.tryParse(c.text) ?? init;
               if (v > 0) onSave(v);
@@ -417,7 +419,8 @@ Future<bool> showMaterialEditor(
       ),
       actions: [
         if (material != null)
-          TextButton(
+          GlassFilled(
+            tone: LiquidTone.danger,
             onPressed: () async {
               final ok = await showDialog<bool>(
                 context: ctx,
@@ -426,10 +429,11 @@ Future<bool> showMaterialEditor(
                   content: const Text('历史记录会保留，但不再归到这个物料下。',
                       style: TextStyle(fontSize: 13)),
                   actions: [
-                    TextButton(
+                    GlassText(
                         onPressed: () => Navigator.pop(c2, false),
                         child: const Text('取消')),
-                    FilledButton(
+                    GlassFilled(
+                        tone: LiquidTone.danger,
                         onPressed: () => Navigator.pop(c2, true),
                         child: const Text('删除')),
                   ],
@@ -445,10 +449,10 @@ Future<bool> showMaterialEditor(
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                   content: Text(err == null ? '已删除：$nm' : '删除后写盘失败：$err')));
             },
-            child: const Text('删除', style: TextStyle(color: kExpired)),
+            child: const Text('删除'),
           ),
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-        FilledButton(
+        GlassText(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+        GlassFilled(
           onPressed: () async {
             final name = nameCtrl.text.trim();
             if (name.isEmpty) {

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'main.dart';
 import 'models.dart';
+import 'ui/liquid.dart';
 import 'pages.dart';
 
 /// 原生扫码（Camera + zxing，纯 Java，不依赖 Google Play 服务）
@@ -135,8 +136,8 @@ Future<void> startScanFlow(BuildContext context) async {
         ],
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('以后再说')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('去建档')),
+        GlassText(onPressed: () => Navigator.pop(ctx, false), child: const Text('以后再说')),
+        GlassFilled(onPressed: () => Navigator.pop(ctx, true), child: const Text('去建档')),
       ],
     ),
   );
@@ -200,7 +201,7 @@ Future<void> showManualSheet(BuildContext context) async {
             children: [
               Row(children: [
                 const Expanded(child: Text('手动录入', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
-                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+                GlassText(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
               ]),
               _label('物料'),
               DropdownButtonFormField<String>(
@@ -218,17 +219,18 @@ Future<void> showManualSheet(BuildContext context) async {
                 runSpacing: 7,
                 children: [
                   for (final h in [4, 8, 12, 24, 48, 72, 168])
-                    ActionChip(
-                      label: Text(h % 24 == 0 && h >= 24 ? '+${h ~/ 24} 天' : '+$h 小时', style: const TextStyle(fontSize: 12)),
-                      onPressed: () => setSt(() => expire = DateTime.now().add(Duration(hours: h))),
+                    LiquidChip(
+                      label: h % 24 == 0 && h >= 24 ? '+${h ~/ 24} 天' : '+$h 小时',
+                      onTap: () => setSt(() => expire = DateTime.now().add(Duration(hours: h))),
                     ),
                 ],
               ),
               const SizedBox(height: 8),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.event, size: 18),
-                label: Text('精确时间：${fmtDT(expire.millisecondsSinceEpoch)}'),
-                onPressed: () async {
+              LiquidButton(
+                icon: Icons.event,
+                label: '精确时间：${fmtDT(expire.millisecondsSinceEpoch)}',
+                tone: LiquidTone.neutral,
+                onTap: () async {
                   final d = await showDatePicker(
                     context: ctx,
                     initialDate: expire,
@@ -250,7 +252,7 @@ Future<void> showManualSheet(BuildContext context) async {
               const SizedBox(height: 12),
               _field('操作人', opCtrl),
               const SizedBox(height: 16),
-              FilledButton(
+              GlassFilled(
                 onPressed: () {
                   store.addManual(
                     materialId: matId,
@@ -295,7 +297,7 @@ Future<void> showDoneSheet(BuildContext context, ExpiryRecord r) async {
             children: [
               Row(children: [
                 const Expanded(child: Text('处理记录', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
-                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+                GlassText(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
               ]),
               Container(
                 padding: const EdgeInsets.all(13),
@@ -330,7 +332,7 @@ Future<void> showDoneSheet(BuildContext context, ExpiryRecord r) async {
               const SizedBox(height: 12),
               _field('备注', noteCtrl),
               const SizedBox(height: 16),
-              FilledButton(
+              GlassFilled(
                 onPressed: () {
                   store.markDone(r, act: act, by: opCtrl.text.trim(), note: noteCtrl.text.trim());
                   Navigator.pop(ctx, true);
@@ -339,7 +341,7 @@ Future<void> showDoneSheet(BuildContext context, ExpiryRecord r) async {
                 child: const Text('确认处理'),
               ),
               const SizedBox(height: 8),
-              TextButton(
+              GlassText(
                 onPressed: () {
                   store.restoreActive(r);
                   Navigator.pop(ctx, true);

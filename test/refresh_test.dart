@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,7 +13,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 切到「物料」页
-    await tester.tap(find.text('物料'));
+    await tester.tap(find.byKey(const ValueKey('nav-1')));
     await tester.pumpAndSettle();
 
     final before = app.store.materials.length;
@@ -34,7 +35,7 @@ void main() {
 
     await tester.pumpWidget(const app.ExpiryApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('物料'));
+    await tester.tap(find.byKey(const ValueKey('nav-1')));
     await tester.pumpAndSettle();
     expect(find.text('待删除物料'), findsWidgets);
 

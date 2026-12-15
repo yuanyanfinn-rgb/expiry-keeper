@@ -4,6 +4,7 @@ import 'models.dart';
 import 'pages.dart';
 import 'scan.dart';
 import 'store.dart';
+import 'ui/liquid.dart';
 
 final store = Store();
 
@@ -71,7 +72,7 @@ class _RootPageState extends State<RootPage> {
       // 且每次 store 通知都会重建 —— 不能用 const 列表，否则实例相同会被跳过
       body: AnimatedBuilder(
         animation: store,
-        builder: (_, __) => IndexedStack(
+        builder: (_, __) => FadeStack(
           index: index,
           // 注意：这里故意不用 const。const 构造每次返回同一个实例，
           // Flutter 判定 widget 未变会跳过 rebuild，导致数据改了界面不刷新
@@ -89,10 +90,10 @@ class _RootPageState extends State<RootPage> {
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => startScanFlow(context),
+      floatingActionButton: LiquidFab(
+        icon: Icons.qr_code_scanner,
         tooltip: '扫码',
-        child: const Icon(Icons.qr_code_scanner),
+        onTap: () => startScanFlow(context),
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
       bottomNavigationBar: BottomAppBar(
@@ -122,13 +123,23 @@ class _RootPageState extends State<RootPage> {
     final color = selected ? const Color(0xFF1A6DD6) : Colors.black45;
     return Expanded(
       child: InkWell(
+        key: ValueKey('nav-$i'),
         onTap: () => setState(() => index = i),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(selected ? activeIcon : icon, size: 22, color: color),
+            AnimatedScale(
+              scale: selected ? 1.12 : 1.0,
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutBack,
+              child: Icon(selected ? activeIcon : icon, size: 22, color: color),
+            ),
             const SizedBox(height: 2),
-            Text(label, style: TextStyle(fontSize: 10.5, color: color)),
+            AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 180),
+              style: TextStyle(fontSize: 10.5, color: color, fontWeight: selected ? FontWeight.w600 : FontWeight.w400),
+              child: Text(label),
+            ),
           ],
         ),
       ),
@@ -160,17 +171,17 @@ class HomePage extends StatelessWidget {
           ],
         ),
         actions: [
-          IconButton(
+          LiquidIconButton(
+            icon: Icons.edit_note,
             tooltip: '手动录入',
-            icon: const Icon(Icons.edit_note),
-            onPressed: () => showManualSheet(context),
+            onTap: () => showManualSheet(context),
           ),
         ],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 120),
         children: [
-          _alertCard(expired, urgent, soon, active),
+          EnterTransition(index: 0, child: _alertCard(expired, urgent, soon, active)),
           const SizedBox(height: 12),
           Row(
             children: [
@@ -221,8 +232,13 @@ class HomePage extends StatelessWidget {
           ],
         ),
       ));
-      for (final r in list) {
-        out.add(_recordCard(context, r, b));
+      for (var k = 0; k < list.length; k++) {
+        final r = list[k];
+        out.add(EnterTransition(
+          key: ValueKey('rec-${r.id}'),
+          index: out.length,
+          child: _recordCard(context, r, b),
+        ));
       }
     }
     return out;
@@ -276,16 +292,13 @@ class HomePage extends StatelessWidget {
                 ],
               ),
             ),
-            TextButton(
-              onPressed: () => showDoneSheet(context, r),
-              style: TextButton.styleFrom(
-                backgroundColor: color,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                minimumSize: const Size(0, 34),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              child: const Text('处理', style: TextStyle(fontSize: 13)),
+            LiquidButton(
+              label: '处理',
+              compact: true,
+              expand: false,
+              color: color,
+              radius: 12,
+              onTap: () => showDoneSheet(context, r),
             ),
           ],
         ),
@@ -304,7 +317,7 @@ class HomePage extends StatelessWidget {
         ),
         child: Column(
           children: [
-            Text('$n', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: n == 0 ? Colors.black26 : color)),
+            CountUp(value: n, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: n == 0 ? Colors.black26 : color)),
             Text(label, style: const TextStyle(fontSize: 11, color: Colors.black45)),
           ],
         ),
