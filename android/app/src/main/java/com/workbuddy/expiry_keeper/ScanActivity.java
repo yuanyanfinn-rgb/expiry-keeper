@@ -74,8 +74,13 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
     private byte[][] previewBuffers;
     private int previewWidth = 0, previewHeight = 0;
 
-    /** 短边比例轮转的裁切档位（中心正方形窗口）；最后 1.0 = 整幅兜底。 */
-    private static final double[] CROP_RATIOS = {0.62, 0.40, 0.26, 0.16, 0.10, 1.0};
+        /**
+     * 裁切档位（按短边比例的中心正方形窗口）。
+     * 取景框 = 屏幕宽 66%（约 713px @1080 屏），居中；屏宽 ↔ 帧短边 1:1，
+     * 框映射到帧约 562~713px。上限取 0.52（≈562px）→ 框外的二维码不会进入裁切窗，不会被识别。
+     * （旧版含 1.0 整幅档，会把框外的码也认出来，已去掉）
+     */
+    private static final double[] CROP_RATIOS = {0.52, 0.34, 0.22, 0.14, 0.08};
 
     private static final Map<DecodeHintType, Object> HINTS_FAST;
     private static final Map<DecodeHintType, Object> HINTS_HARD;

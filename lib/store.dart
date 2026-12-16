@@ -2,15 +2,18 @@
 library;
 
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
 import 'seed_materials.dart';
 
 const _kStoreKey = 'expiry.v1';
+const MethodChannel _notifyChannel = MethodChannel('expiry/notify');
 const _kInitKey = 'expiry.initialized';
 const _kSeedRevKey = 'expiry.seed.rev';
 /// 内置物料清单版本：每次调整 seed_materials.dart 时 +1，触发老用户自动补全
@@ -84,6 +87,32 @@ class Store extends ChangeNotifier {
     _normalize();
     loading = false;
     notifyListeners();
+    // 启动时同步一次提醒（覆盖「老记录 / 启动前已有在库记录」的情况）
+    _syncReminders();
+  }
+
+  /// 把「过期前 2 分钟」的提醒清单发给原生去排闹钟（Android）。
+  /// 非 Android / 测试环境没有该通道（MissingPluginException）→ 静默忽略。
+  Future<void> _syncReminders() async {
+    if (!Platform.isAndroid) return; // 测试在 macOS 跑 / iOS 无该通道
+    try {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final items = <Map<String, Object>>[];
+      for (final r in records) {
+        if (r.status != 'active') continue;
+        if (!validTs(r.expireAt) || r.expireAt <= now) continue; // 已过期不提醒
+        final t = r.expireAt - 2 * 60 * 1000; // 过期前 2 分钟
+        items.add({
+          'id': r.id,
+          'title': r.materialName,
+          'at': t > now ? t : now + 1200, // 已进入 2 分钟窗口 → 尽快提醒
+        });
+      }
+      await _notifyChannel.invokeMethod('schedule', {'items': items})
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // 忽略：iOS / 测试环境没有原生通知通道
+    }
   }
 
   List<MaterialItem> _seed() => kSeedMaterials
@@ -152,6 +181,7 @@ class Store extends ChangeNotifier {
       );
       await sp.setBool(_kInitKey, true);
       lastSaveError = ok ? null : 'setString 返回 false';
+      if (ok) await _syncReminders();
       return ok;
     } catch (e) {
       lastSaveError = e.toString();
