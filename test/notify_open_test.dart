@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -34,6 +35,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('处理记录'), findsOneWidget, reason: '点通知进入应直接弹出该物料的处理界面');
+    expect(find.byType(Dialog), findsOneWidget, reason: '处理界面应为屏幕中间的悬浮弹窗（Dialog），不是底部弹层');
     expect(find.text('珍珠 · 1 份'), findsOneWidget, reason: '弹层应显示通知对应的物料');
   });
 

@@ -281,17 +281,25 @@ Future<void> showDoneSheet(BuildContext context, ExpiryRecord r) async {
   String act = '已用掉';
   final opCtrl = TextEditingController(text: store.operator);
   final noteCtrl = TextEditingController();
-  await showModalBottomSheet<bool>(
+  // 居中悬浮弹窗（不是底部弹层）：屏幕中间浮着，带圆角/阴影，键盘弹起自动避让（Dialog 内部处理 viewInsets）
+  await showDialog<bool>(
     context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.white,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+    barrierDismissible: true,
+    barrierColor: Colors.black.withValues(alpha: 0.45),
     builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setSt) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom + MediaQuery.of(ctx).viewPadding.bottom),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
-          child: Column(
+      builder: (ctx, setSt) => Dialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        elevation: 18,
+        shadowColor: Colors.black.withValues(alpha: 0.35),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 36),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 430),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -349,6 +357,7 @@ Future<void> showDoneSheet(BuildContext context, ExpiryRecord r) async {
                 child: const Text('恢复为在库'),
               ),
             ],
+            ),
           ),
         ),
       ),
