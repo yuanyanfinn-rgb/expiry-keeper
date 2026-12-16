@@ -28,16 +28,20 @@ class ExpiryAlarmReceiver : BroadcastReceiver() {
             nm.createNotificationChannel(ch)
         }
 
-        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
-        val contentPi: PendingIntent? = if (launch != null) {
-            PendingIntent.getActivity(
-                context,
-                0,
-                launch,
-                PendingIntent.FLAG_UPDATE_CURRENT or
-                        (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
-            )
-        } else null
+        // 点击通知 → 打开 App 并直接弹出该记录的处理界面：
+        // 把记录 id 带进 MainActivity（singleTop + CLEAR_TOP：已有实例走 onNewIntent）
+        val open = Intent(context, MainActivity::class.java).apply {
+            action = "com.workbuddy.expiry_keeper.OPEN_RECORD"
+            putExtra("open_record_id", id)
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val contentPi: PendingIntent = PendingIntent.getActivity(
+            context,
+            2000 + id.hashCode(), // 与闹钟 PendingIntent 的 requestCode 区分
+            open,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+        )
 
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(context, CHANNEL_ID)
@@ -52,7 +56,7 @@ class ExpiryAlarmReceiver : BroadcastReceiver() {
             .setPriority(Notification.PRIORITY_HIGH)
             .setDefaults(Notification.DEFAULT_ALL)
             .setAutoCancel(true)
-            .apply { if (contentPi != null) setContentIntent(contentPi) }
+            .setContentIntent(contentPi)
             .build()
 
         val notifyId = if (id.isEmpty()) 1001 else id.hashCode()

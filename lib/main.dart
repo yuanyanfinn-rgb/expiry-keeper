@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'models.dart';
 import 'pages.dart';
@@ -8,7 +9,7 @@ import 'ui/liquid.dart';
 import 'ui/liquid_shader.dart';
 
 /// 界面显示的版本（发版时与 pubspec.yaml 的 version 同步）
-const kAppVersion = '1.13.0';
+const kAppVersion = '1.14.0';
 
 final store = Store();
 
@@ -69,6 +70,64 @@ class RootPage extends StatefulWidget {
 
 class _RootPageState extends State<RootPage> {
   int index = 0;
+
+  // 点击过期通知进入 → 直接弹出该物料的处理界面（原生 expiry/launch 通道）
+  static const MethodChannel _launch = MethodChannel('expiry/launch');
+  String? _lastOpenedRecordId;
+  bool _doneSheetOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _launch.setMethodCallHandler((call) async {
+      if (call.method == 'openRecord') {
+        final id = call.arguments?.toString() ?? '';
+        if (id.isNotEmpty) _openRecordById(id);
+      }
+      return null;
+    });
+    _takePendingRecord();
+  }
+
+  /// 冷启动：点通知进来时 record id 暂存在原生侧，Dart 准备好后取一次（取完清除）
+  Future<void> _takePendingRecord() async {
+    try {
+      final id = await _launch.invokeMethod<String>('takePendingRecord');
+      if (id != null && id.isNotEmpty) _openRecordById(id);
+    } catch (_) {
+      // 非 Android / 测试环境没有该通道
+    }
+  }
+
+  /// 按 record id 找到记录并弹出「处理记录」弹层
+  void _openRecordById(String id) {
+    if (_doneSheetOpen || _lastOpenedRecordId == id) return;
+    ExpiryRecord? found;
+    for (final r in store.records) {
+      if (r.id == id) {
+        found = r;
+        break;
+      }
+    }
+    if (found == null) return; // 记录已删除/清空
+    final ExpiryRecord target = found;
+    _lastOpenedRecordId = id;
+    _doneSheetOpen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) {
+        _doneSheetOpen = false;
+        return;
+      }
+      try {
+        await showDoneSheet(context, target);
+      } finally {
+        _doneSheetOpen = false;
+      }
+    });
+    // addPostFrameCallback 本身不调度帧：App 空闲（无动画/滚动）时不会自动有下一帧，
+    // 必须主动请求一帧，否则处理界面要等到下一次界面刷新才弹（测试环境直接不弹）
+    WidgetsBinding.instance.scheduleFrame();
+  }
 
   @override
   Widget build(BuildContext context) {
