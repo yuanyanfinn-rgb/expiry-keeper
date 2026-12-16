@@ -355,6 +355,7 @@ class LiquidIconButton extends StatefulWidget {
     this.tone = LiquidTone.neutral,
     this.size = 42,
     this.iconSize = 20,
+    this.iconColor,
   });
 
   final IconData icon;
@@ -363,6 +364,9 @@ class LiquidIconButton extends StatefulWidget {
   final LiquidTone tone;
   final double size;
   final double iconSize;
+
+  /// 图标颜色；默认：中性玻璃用主蓝、有色玻璃用白色
+  final Color? iconColor;
 
   @override
   State<LiquidIconButton> createState() => _LiquidIconButtonState();
@@ -389,7 +393,12 @@ class _LiquidIconButtonState extends State<LiquidIconButton> {
           width: widget.size,
           height: widget.size,
           child: Center(
-            child: Icon(widget.icon, size: widget.iconSize),
+            child: Icon(
+              widget.icon,
+              size: widget.iconSize,
+              color: widget.iconColor ??
+                  (widget.tone == LiquidTone.neutral ? kLiquidIconColor : Colors.white),
+            ),
           ),
         ),
       ),
@@ -790,5 +799,96 @@ class _LiquidTabState extends State<LiquidTab> {
         ),
       ),
     );
+  }
+}
+
+/// 玻璃图标按钮 / 工具条的图标主色（iOS 风格：白玻璃 + 蓝色 tint 图标）
+const Color kLiquidIconColor = Color(0xFF1A6DD6);
+
+/// 工具条里的单个图标动作
+class LiquidIconGroupItem {
+  const LiquidIconGroupItem({required this.icon, required this.onTap, this.tooltip});
+  final IconData icon;
+  final VoidCallback? onTap;
+  final String? tooltip;
+}
+
+/// 液态玻璃工具条：把 AppBar 上的一组图标按钮收进同一块玻璃胶囊里
+/// （按钮之间是细分隔线，不再两个圆球粘在一起；右侧由 AppBar.actionsPadding 留边）
+class LiquidIconGroup extends StatelessWidget {
+  const LiquidIconGroup({
+    super.key,
+    required this.items,
+    this.size = 42,
+    this.iconSize = 20,
+  });
+
+  final List<LiquidIconGroupItem> items;
+  final double size;
+  final double iconSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return LiquidGlass(
+      tone: LiquidTone.neutral,
+      compact: true,
+      radius: size / 2,
+      padding: EdgeInsets.zero,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0)
+              Container(
+                width: 1,
+                height: size * 0.42,
+                color: kLiquidIconColor.withValues(alpha: 0.16),
+              ),
+            _GroupIconButton(item: items[i], size: size, iconSize: iconSize),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _GroupIconButton extends StatefulWidget {
+  const _GroupIconButton({required this.item, required this.size, required this.iconSize});
+  final LiquidIconGroupItem item;
+  final double size;
+  final double iconSize;
+
+  @override
+  State<_GroupIconButton> createState() => _GroupIconButtonState();
+}
+
+class _GroupIconButtonState extends State<_GroupIconButton> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget w = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _down = true),
+      onTapUp: (_) => setState(() => _down = false),
+      onTapCancel: () => setState(() => _down = false),
+      onTap: widget.item.onTap,
+      child: AnimatedScale(
+        scale: _down ? 0.92 : 1.0,
+        duration: const Duration(milliseconds: 100),
+        curve: Curves.easeOut,
+        child: SizedBox(
+          width: widget.size,
+          height: widget.size,
+          child: Center(
+            child: Icon(widget.item.icon, size: widget.iconSize, color: kLiquidIconColor),
+          ),
+        ),
+      ),
+    );
+    if (widget.item.tooltip != null) {
+      w = Tooltip(message: widget.item.tooltip!, child: w);
+    }
+    return w;
   }
 }

@@ -9,7 +9,7 @@ import 'ui/liquid.dart';
 import 'ui/liquid_shader.dart';
 
 /// 界面显示的版本（发版时与 pubspec.yaml 的 version 同步）
-const kAppVersion = '1.17.0';
+const kAppVersion = '1.17.1';
 
 final store = Store();
 
@@ -263,6 +263,7 @@ class HomePage extends StatelessWidget {
             onTap: () => showManualSheet(context),
           ),
         ],
+        actionsPadding: const EdgeInsets.only(right: 14),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 120),

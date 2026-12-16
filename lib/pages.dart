@@ -15,11 +15,12 @@ class MaterialsPage extends StatelessWidget {
       appBar: AppBar(
         title: const Text('物料', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
         actions: [
-          LiquidIconButton(icon: Icons.playlist_add, tooltip: '批量导入', onTap: () => _import(context),
-          ),
-          LiquidIconButton(icon: Icons.add, tooltip: '新增', onTap: () => _edit(context, null),
-          ),
+          LiquidIconGroup(items: [
+            LiquidIconGroupItem(icon: Icons.playlist_add, tooltip: '批量导入', onTap: () => _import(context)),
+            LiquidIconGroupItem(icon: Icons.add, tooltip: '新增', onTap: () => _edit(context, null)),
+          ]),
         ],
+        actionsPadding: const EdgeInsets.only(right: 12),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 120),
@@ -152,20 +153,26 @@ class _LogPageState extends State<LogPage> {
       appBar: AppBar(
         title: const Text('台帐', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
         actions: [
-          LiquidIconButton(
-            icon: Icons.history,
-            tooltip: '历史物料',
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryPage())),
-          ),
-          LiquidIconButton(icon: Icons.ios_share, tooltip: '导出 CSV', onTap: () async {
-              await copyToClipboard(recordsToCsv(list));
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('已复制 ${list.length} 条记录到剪贴板，可粘贴到微信或邮件')),
-              );
-            },
-          ),
+          LiquidIconGroup(items: [
+            LiquidIconGroupItem(
+              icon: Icons.history,
+              tooltip: '历史物料',
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryPage())),
+            ),
+            LiquidIconGroupItem(
+              icon: Icons.ios_share,
+              tooltip: '导出 CSV',
+              onTap: () async {
+                await copyToClipboard(recordsToCsv(list));
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('已复制 ${list.length} 条记录到剪贴板，可粘贴到微信或邮件')),
+                );
+              },
+            ),
+          ]),
         ],
+        actionsPadding: const EdgeInsets.only(right: 12),
       ),
       body: Column(
         children: [
