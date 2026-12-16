@@ -145,12 +145,18 @@ class _LogPageState extends State<LogPage> {
     var list = store.records.toList()..sort((a, b) => b.scannedAt.compareTo(a.scannedAt));
     if (filter == 'active') list = list.where((r) => r.status == 'active').toList();
     if (filter == 'done') list = list.where((r) => r.status == 'done').toList();
+    if (filter == 'all') list = list.where((r) => r.status != 'cleared').toList(); // 打烊清理的记录只在「历史物料」里看
     final now = DateTime.now().millisecondsSinceEpoch;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('台帐', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
         actions: [
+          LiquidIconButton(
+            icon: Icons.history,
+            tooltip: '历史物料',
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryPage())),
+          ),
           LiquidIconButton(icon: Icons.ios_share, tooltip: '导出 CSV', onTap: () async {
               await copyToClipboard(recordsToCsv(list));
               if (!context.mounted) return;
@@ -245,7 +251,8 @@ class SettingsPage extends StatelessWidget {
           _item('默认操作人', store.operator.isEmpty ? '未设置' : store.operator, () => _editText(context, '默认操作人', store.operator, (v) {
                 store.operator = v;
               })),
-          _item('每日打烊时间', '${_hm(store.closeH, store.closeM)} · 打烊时自动删除当天过期物料（含打烊后才到期的）', () => _pickCloseTime(context)),
+          _item('每日营业开始时间', '${_hm(store.openH, store.openM)} · 营业前到期的物料在打烊时一并清理', () => _pickOpenTime(context)),
+          _item('每日打烊时间', '${_hm(store.closeH, store.closeM)} · 打烊时自动清理到次日 ${_hm(store.openH, store.openM)} 营业前到期的在库物料', () => _pickCloseTime(context)),
           _section('提醒档位'),
           _item('临期阈值 1', '${store.warn1} 小时（进入「24 小时内」）', () => _editNum(context, '阈值 1（小时）', store.warn1, (v) {
                 store.warn1 = v;
@@ -255,7 +262,7 @@ class SettingsPage extends StatelessWidget {
               })),
           _section('数据'),
           _item('导出台帐 CSV', '复制到剪贴板，可粘贴到微信/邮件', () async {
-            await copyToClipboard(recordsToCsv(store.records));
+            await copyToClipboard(recordsToCsv(store.records.where((r) => r.status != 'cleared').toList()));
             if (!context.mounted) return;
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已复制 ${store.records.length} 条记录')));
           }),
@@ -329,6 +336,28 @@ class SettingsPage extends StatelessWidget {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('打烊时间已设为 ${_hm(store.closeH, store.closeM)}：每天到点自动删除当天过期物料')),
+    );
+  }
+
+  /// 选择每日营业开始时间：打烊清理的边界（次日营业前到期的物料一并清理）
+  Future<void> _pickOpenTime(BuildContext context) async {
+    final t = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: store.openH, minute: store.openM),
+      helpText: '每日营业开始时间',
+      builder: (ctx, child) => MediaQuery(
+        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
+        child: child!,
+      ),
+    );
+    if (t == null) return;
+    store.openH = t.hour;
+    store.openM = t.minute;
+    await store.save();
+    store.refresh();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('营业开始时间已设为 ${_hm(store.openH, store.openM)}：打烊时清理到次日 ${_hm(store.openH, store.openM)} 前到期的物料')),
     );
   }
 
@@ -506,4 +535,132 @@ Future<bool> showMaterialEditor(
     ),
   );
   return saved;
+}
+
+/// 历史物料：选一个日期，显示该日期的所有物料记录。
+/// 含已处理、已打烊清理的记录（打烊清理是归档标记，数据不丢）。
+/// 可切换「按录入日期 / 按效期日期」。
+class HistoryPage extends StatefulWidget {
+  const HistoryPage({super.key});
+  @override
+  State<HistoryPage> createState() => _HistoryPageState();
+}
+
+class _HistoryPageState extends State<HistoryPage> {
+  DateTime day = DateTime.now();
+  String mode = 'scan'; // scan=按录入日期 / expire=按效期日期
+
+  static const _week = ['一', '二', '三', '四', '五', '六', '日'];
+
+  String _fmtDay(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}  周${_week[d.weekday - 1]}';
+
+  void _shift(int days) {
+    setState(() => day = DateTime(day.year, day.month, day.day + days));
+  }
+
+  Future<void> _pick() async {
+    final d = await showDatePicker(
+      context: context,
+      initialDate: day,
+      firstDate: DateTime(2020, 1, 1),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
+      helpText: '选择日期',
+    );
+    if (d != null) setState(() => day = DateTime(d.year, d.month, d.day));
+  }
+
+  Color _statusColor(ExpiryRecord r) {
+    switch (r.status) {
+      case 'cleared':
+        return Colors.black45;
+      case 'done':
+        return kOk;
+      case 'invalid':
+        return Colors.black38;
+    }
+    return bucketColor(bucketOf(r.expireAt));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('历史物料', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
+      body: AnimatedBuilder(
+        animation: store,
+        builder: (context, _) {
+          final list = store.historyOf(day, byExpire: mode == 'expire');
+          return Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 4, 10, 2),
+              child: Row(children: [
+                LiquidIconButton(icon: Icons.chevron_left, tooltip: '前一天', onTap: () => _shift(-1)),
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _pick,
+                    child: Column(children: [
+                      Text(_fmtDay(day), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text('点击选择日期 · 共 ${list.length} 条', style: const TextStyle(fontSize: 11.5, color: Colors.black45)),
+                    ]),
+                  ),
+                ),
+                LiquidIconButton(icon: Icons.chevron_right, tooltip: '后一天', onTap: () => _shift(1)),
+              ]),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: LiquidSegmented(
+                  options: const [MapEntry('scan', '按录入日期'), MapEntry('expire', '按效期日期')],
+                  value: mode,
+                  onChanged: (v) => setState(() => mode = v),
+                ),
+              ),
+            ),
+            Expanded(
+              child: list.isEmpty
+                  ? Center(child: Text('${_fmtDay(day)} 没有物料记录', style: const TextStyle(color: Colors.black45)))
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(14, 4, 14, 40),
+                      itemCount: list.length,
+                      itemBuilder: (_, i) => _card(list[i]),
+                    ),
+            ),
+          ]);
+        },
+      ),
+    );
+  }
+
+  Widget _card(ExpiryRecord r) {
+    final color = _statusColor(r);
+    return Card(
+      elevation: 0,
+      color: Colors.white,
+      margin: const EdgeInsets.only(bottom: 8),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(13),
+        side: BorderSide(color: Colors.black.withValues(alpha: 0.06)),
+      ),
+      child: ListTile(
+        title: Text('${r.materialName}  ${r.qty}份', style: const TextStyle(fontSize: 14)),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('效期 ${fmtDT(r.expireAt)}', style: const TextStyle(fontSize: 12)),
+            Text(
+              '录入 ${fmtDT(r.scannedAt)}${r.location.isNotEmpty ? ' · ${r.location}' : ''}'
+              '${r.status == 'done' && r.doneAct.isNotEmpty ? ' · 处理：${r.doneAct}${r.doneBy.isNotEmpty ? '（${r.doneBy}）' : ''}' : ''}',
+              style: const TextStyle(fontSize: 11.5, color: Colors.black45),
+            ),
+          ],
+        ),
+        trailing: Text(recordStatusLabel(r),
+            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: color)),
+      ),
+    );
+  }
 }

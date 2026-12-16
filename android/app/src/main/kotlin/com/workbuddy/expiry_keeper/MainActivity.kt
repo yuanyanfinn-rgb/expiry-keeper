@@ -107,7 +107,9 @@ class MainActivity : FlutterActivity() {
                         try {
                             val h = call.argument<Int>("hour") ?: 21
                             val m = call.argument<Int>("minute") ?: 0
-                            ExpiryCloseScheduler.schedule(this, h, m)
+                            val oh = call.argument<Int>("openHour") ?: 7
+                            val om = call.argument<Int>("openMinute") ?: 0
+                            ExpiryCloseScheduler.schedule(this, h, m, oh, om)
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("SCHEDULE_CLOSE_FAILED", e.message, null)

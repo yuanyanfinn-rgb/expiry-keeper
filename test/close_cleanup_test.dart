@@ -39,24 +39,73 @@ void main() {
     expect(p1[2], '已处理');
   });
 
-  test('打烊清理：删除效期日期 ≤ 今天的在库记录（含打烊后才到期的），保留明天与已处理', () async {
+  test('打烊清理（7:00 营业 / 21:00 打烊）：清到次日 7:00 前到期的在库物料，长期效期保留', () async {
     SharedPreferences.setMockInitialValues({});
     final s = Store();
     await s.load();
-    final now = DateTime.now();
-    final todayLate = DateTime(now.year, now.month, now.day, 23, 0);
-    final yesterday = DateTime(now.year, now.month, now.day - 1, 12, 0);
-    final tomorrowEarly = DateTime(now.year, now.month, now.day + 1, 0, 5);
+    expect(s.openH, 7);
+    expect(s.closeH, 21);
+
+    final at = DateTime(2026, 12, 17, 21, 0); // 打烊时刻，边界 = 2026-12-18 07:00
     s.records = [
-      rec('today-late', todayLate), // 今天 23:00（打烊 21:00 之后）→ 仍属今日过期 → 删
-      rec('yesterday', yesterday), // 昨天 → 删
-      rec('tomorrow', tomorrowEarly), // 明天 → 留
-      rec('done-today', todayLate, status: 'done'), // 已处理 → 留
+      rec('tonight-23', DateTime(2026, 12, 17, 23, 0)), // 打烊后到期 → 清
+      rec('tomorrow-06', DateTime(2026, 12, 18, 6, 0)), // 次晨营业前（<7:00）→ 清
+      rec('tomorrow-07', DateTime(2026, 12, 18, 7, 0)), // 恰在营业开始时刻（已到期）→ 清
+      rec('tomorrow-08', DateTime(2026, 12, 18, 8, 0)), // 明天营业中到期 → 留
+      rec('long-3days', DateTime(2026, 12, 20, 15, 0)), // 解冻生椰乳 3 天效期 → 留
+      rec('expired-yest', DateTime(2026, 12, 15, 10, 0)), // 早已过期 → 清
+      rec('done-tonight', DateTime(2026, 12, 17, 23, 0), status: 'done'), // 已处理 → 不动
     ];
 
-    final removed = s.cleanupTodayExpired();
-    expect(removed, 2);
-    expect(s.records.map((r) => r.id).toList(), ['tomorrow', 'done-today']);
+    final cleared = s.cleanupAtClose(at);
+    expect(cleared, 4);
+    String st(String id) => s.records.firstWhere((r) => r.id == id).status;
+    expect(st('tonight-23'), 'cleared', reason: '21:00 打烊、当天 23:00 到期 → 今日过期');
+    expect(st('tomorrow-06'), 'cleared', reason: '次晨 7:00 营业前到期 → 一并清理');
+    expect(st('tomorrow-07'), 'cleared');
+    expect(st('expired-yest'), 'cleared');
+    expect(st('tomorrow-08'), 'active', reason: '明天营业时间内到期 → 保留');
+    expect(st('long-3days'), 'active', reason: '效期 3 天（解冻生椰乳）→ 保留');
+    expect(st('done-tonight'), 'done', reason: '已处理记录不改');
+    expect(s.records.length, 7, reason: '归档不物理删除，历史物料仍可查');
+  });
+
+  test('营业时间内显式清理：只清已过期的，不碰当天晚些时候到期的', () async {
+    SharedPreferences.setMockInitialValues({});
+    final s = Store();
+    await s.load();
+    final at = DateTime(2026, 12, 17, 10, 0); // 营业中
+    s.records = [
+      rec('expired-am', DateTime(2026, 12, 17, 8, 0)), // 已过期 → 清
+      rec('tonight', DateTime(2026, 12, 17, 23, 0)), // 今晚 → 留（等打烊）
+    ];
+    final cleared = s.cleanupAtClose(at);
+    expect(cleared, 1);
+    expect(s.records.firstWhere((r) => r.id == 'expired-am').status, 'cleared');
+    expect(s.records.firstWhere((r) => r.id == 'tonight').status, 'active');
+  });
+
+  test('历史物料：按录入日期 / 按效期日期筛选当天所有记录（含已打烊清理）', () async {
+    SharedPreferences.setMockInitialValues({});
+    final s = Store();
+    await s.load();
+    ExpiryRecord at(String id, DateTime scanned, DateTime expire, {String status = 'active'}) {
+      final r = rec(id, expire, status: status);
+      r.scannedAt = scanned.millisecondsSinceEpoch;
+      return r;
+    }
+
+    s.records = [
+      at('a', DateTime(2026, 12, 16, 9, 0), DateTime(2026, 12, 17, 23, 0), status: 'cleared'),
+      at('b', DateTime(2026, 12, 16, 15, 0), DateTime(2026, 12, 18, 8, 0)),
+      at('c', DateTime(2026, 12, 17, 9, 0), DateTime(2026, 12, 17, 20, 0)),
+    ];
+
+    final byScan16 = s.historyOf(DateTime(2026, 12, 16));
+    expect(byScan16.map((r) => r.id).toList()..sort(), ['a', 'b']);
+    final byExpire17 = s.historyOf(DateTime(2026, 12, 17), byExpire: true);
+    expect(byExpire17.map((r) => r.id).toList()..sort(), ['a', 'c'], reason: '含打烊清理的记录');
+    expect(s.historyOf(DateTime(2026, 12, 20)).isEmpty, true);
   });
 
   test('打烊时间默认 21:00，修改后持久化', () async {
@@ -67,12 +116,16 @@ void main() {
     expect(s.closeM, 0);
     s.closeH = 22;
     s.closeM = 30;
+    s.openH = 8;
+    s.openM = 15;
     await s.save();
 
     final s2 = Store();
     await s2.load();
     expect(s2.closeH, 22);
     expect(s2.closeM, 30);
+    expect(s2.openH, 8);
+    expect(s2.openM, 15);
   });
 
   test('磁盘被原生打烊清理改过后：reloadFromDiskIfChanged 以磁盘为准', () async {

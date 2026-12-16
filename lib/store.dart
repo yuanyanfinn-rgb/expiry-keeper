@@ -29,10 +29,15 @@ class Store extends ChangeNotifier {
   int warn2 = 72;
   String lastLoc = '';
 
-  /// 每日打烊时间（门店打烊时刻）：到点自动删除「今日过期物料」。
+  /// 每日打烊时间（门店打烊时刻）：到点自动清理「到次日营业前到期」的在库物料。
   /// 默认 21:00，可在 设置 → 每日打烊时间 修改。
   int closeH = 21;
   int closeM = 0;
+
+  /// 每日营业开始时间：打烊清理的边界 = 下一次营业开始（如 7:00 营业、21:00 打烊，
+  /// 则打烊时清理所有「明天 7:00 前到期」的在库物料；效期更长的如解冻生椰乳 3 天保留）。
+  int openH = 7;
+  int openM = 0;
 
   Timer? _closeTimer;
 
@@ -111,33 +116,79 @@ class Store extends ChangeNotifier {
     if (closeH < 0 || closeH > 23) closeH = 21;
     closeM = numOr(st['closeM'], 0);
     if (closeM < 0 || closeM > 59) closeM = 0;
+    openH = numOr(st['openH'], 7);
+    if (openH < 0 || openH > 23) openH = 7;
+    openM = numOr(st['openM'], 0);
+    if (openM < 0 || openM > 59) openM = 0;
   }
 
-  /// 删除「今日过期物料」：在库（active）且**效期日期 ≤ 今天（本地日期）**的记录。
-  /// 按日期而不是按时刻比较 —— 例如门店 21:00 打烊，珍珠效期是今天 23:00，
-  /// 效期日期仍是今天 → 属于今日过期物料，打烊时一并删除。
-  /// 已处理（done）/异常（invalid）记录保留。返回删除条数。
-  int cleanupTodayExpired() {
-    final now = DateTime.now();
-    final todayEnd = DateTime(now.year, now.month, now.day + 1).millisecondsSinceEpoch - 1;
-    final before = records.length;
-    records.removeWhere((r) => r.status == 'active' && validTs(r.expireAt) && r.expireAt <= todayEnd);
-    final removed = before - records.length;
-    if (removed > 0) {
+  /// 是否处于营业时间内（open ≤ t < close）
+  bool inBusinessHours(DateTime t) {
+    final open = DateTime(t.year, t.month, t.day, openH, openM);
+    final close = DateTime(t.year, t.month, t.day, closeH, closeM);
+    return !t.isBefore(open) && t.isBefore(close);
+  }
+
+  /// 打烊清理（也用于打烊后 / 次日营业前的启动补清理）：
+  /// 边界 = **下一次营业开始**（通常是明天 openH:openM）。
+  /// 把「在库（active）且 expireAt ≤ 边界」的记录标记为 status='cleared'（打烊清理）——
+  /// 不物理删除：首页/台帐不再显示，但保留在数据里供「历史物料」按日期查询。
+  ///
+  /// 例：门店 07:00 营业、21:00 打烊（21:00 触发时边界 = 明天 07:00）：
+  ///   - 今天 23:00 到期的珍珠（打烊后到期）→ 清理
+  ///   - 明天 06:00 到期的物料（次晨营业前到期）→ 清理
+  ///   - 今天已过期的 → 清理
+  ///   - 解冻生椰乳效期 3 天（后天/大后天到期 ≥ 明天 07:00）→ 保留
+  /// 若在营业时间内被显式调用：只清理已过期的（边界 = now）。
+  /// 返回清理条数。
+  int cleanupAtClose([DateTime? at]) {
+    final now = at ?? DateTime.now();
+    final openToday = DateTime(now.year, now.month, now.day, openH, openM);
+    final closeToday = DateTime(now.year, now.month, now.day, closeH, closeM);
+    final DateTime boundary;
+    if (now.isBefore(openToday)) {
+      boundary = openToday; // 营业前（凌晨）→ 今天开门
+    } else if (!now.isBefore(closeToday)) {
+      boundary = openToday.add(const Duration(days: 1)); // 打烊后 → 明天开门
+    } else {
+      boundary = now; // 营业时间内：只清已过期
+    }
+    final limit = boundary.millisecondsSinceEpoch;
+    var n = 0;
+    for (final r in records) {
+      if (r.status == 'active' && validTs(r.expireAt) && r.expireAt <= limit) {
+        r.status = 'cleared';
+        n++;
+      }
+    }
+    if (n > 0) {
       save();
       notifyListeners();
     }
-    return removed;
+    return n;
+  }
+
+  /// 历史物料：某个日期的所有记录（byExpire=false 按录入日期 scannedAt；true 按效期日期）。
+  /// 含已处理 / 已打烊清理（cleared）的记录 —— 打烊清理只是归档标记，数据不丢。
+  List<ExpiryRecord> historyOf(DateTime day, {bool byExpire = false}) {
+    final list = records.where((r) {
+      final t = byExpire ? r.expireAt : r.scannedAt;
+      if (!validTs(t)) return false;
+      final d = DateTime.fromMillisecondsSinceEpoch(t);
+      return d.year == day.year && d.month == day.month && d.day == day.day;
+    }).toList();
+    list.sort((a, b) => byExpire
+        ? a.expireAt.compareTo(b.expireAt)
+        : b.scannedAt.compareTo(a.scannedAt));
+    return list;
   }
 
   /// 仅 Android 生效：原生闹钟 / 前台定时 / 启动补清理（测试在 macOS 上跑，自动跳过）
   Future<void> _maybeAutoCloseAndArm() async {
     if (!Platform.isAndroid) return;
     final now = DateTime.now();
-    final todayClose = DateTime(now.year, now.month, now.day, closeH, closeM);
-    if (!now.isBefore(todayClose)) {
-      cleanupTodayExpired();
-    }
+    // 仅非营业时间（打烊后 / 次日营业前）自动清理；营业时间内不自动清（过期记录留给店员手动处理）
+    if (!inBusinessHours(now)) cleanupAtClose(now);
     _scheduleCloseTimer();
     await _syncCloseAlarm();
   }
@@ -150,7 +201,7 @@ class Store extends ChangeNotifier {
     var next = DateTime(now.year, now.month, now.day, closeH, closeM);
     if (!next.isAfter(now)) next = next.add(const Duration(days: 1));
     _closeTimer = Timer(next.difference(now), () {
-      cleanupTodayExpired();
+      cleanupAtClose();
       _scheduleCloseTimer();
     });
   }
@@ -160,7 +211,12 @@ class Store extends ChangeNotifier {
     if (!Platform.isAndroid) return;
     try {
       await _notifyChannel
-          .invokeMethod('scheduleClose', {'hour': closeH, 'minute': closeM})
+          .invokeMethod('scheduleClose', {
+            'hour': closeH,
+            'minute': closeM,
+            'openHour': openH,
+            'openMinute': openM,
+          })
           .timeout(const Duration(seconds: 2));
     } catch (_) {
       // 原生没有该通道（旧版 / 测试）→ 仅靠前台定时与启动补清理
@@ -283,6 +339,8 @@ class Store extends ChangeNotifier {
         'lastLoc': lastLoc,
         'closeH': closeH,
         'closeM': closeM,
+        'openH': openH,
+        'openM': openM,
       });
       final ok = await sp.setString(_kStoreKey, json);
       await sp.setBool(_kInitKey, true);

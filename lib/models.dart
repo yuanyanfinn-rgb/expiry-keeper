@@ -267,11 +267,24 @@ String bucketLabel(Bucket b) {
 
 /// 导出内容（按门店要求）：只保留 物料名称 / 效期 / 状态 三列，每行一条，字段用 `/` 分隔。
 /// 效期用完整时间 `yyyy-MM-dd HH:mm`（不用「今天/明天」这种相对说法，导出到别处也不歧义）。
+/// 记录状态文案（导出、历史页共用）：
+/// 打烊清理 / 已处理 / 异常 / 已过期 / 24 小时内 / 3 天内 / 正常
+String recordStatusLabel(ExpiryRecord r) {
+  switch (r.status) {
+    case 'cleared':
+      return '打烊清理';
+    case 'done':
+      return '已处理';
+    case 'invalid':
+      return '异常';
+  }
+  return bucketLabel(bucketOf(r.expireAt));
+}
+
 String recordsToCsv(List<ExpiryRecord> list) {
   final buf = StringBuffer();
   for (final r in list) {
-    final status = r.status == 'done' ? '已处理' : bucketLabel(bucketOf(r.expireAt));
-    buf.writeln('${r.materialName}/${_fullDT(r.expireAt)}/$status');
+    buf.writeln('${r.materialName}/${_fullDT(r.expireAt)}/${recordStatusLabel(r)}');
   }
   return buf.toString();
 }
