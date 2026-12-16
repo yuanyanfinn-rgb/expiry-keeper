@@ -9,7 +9,7 @@ import 'ui/liquid.dart';
 import 'ui/liquid_shader.dart';
 
 /// 界面显示的版本（发版时与 pubspec.yaml 的 version 同步）
-const kAppVersion = '1.17.1';
+const kAppVersion = '1.18.0';
 
 final store = Store();
 
@@ -44,7 +44,7 @@ class ExpiryApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: '效期管家',
+      title: '古茗效期',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -250,7 +250,7 @@ class HomePage extends StatelessWidget {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(store.shop.isEmpty ? '效期管家' : store.shop,
+            Text(store.shop.isEmpty ? '古茗效期' : store.shop,
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
             const Text('扫码记录 · 到期提醒',
                 style: TextStyle(fontSize: 11, color: Colors.black54)),

@@ -7,7 +7,7 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <application
-        android:label="效期管家"
+        android:label="古茗效期"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

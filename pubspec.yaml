@@ -1,7 +1,7 @@
 name: expiry_keeper
-description: 效期管家 - 扫码记录物料效期，按到期时间分级提醒
+description: 古茗效期 - 扫码记录物料效期，按到期时间分级提醒
 publish_to: 'none'
-version: 1.17.1+26
+version: 1.18.0+27
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

@@ -287,8 +287,12 @@ class SettingsPage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('效期管家 v$kAppVersion', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-                const SizedBox(height: 4),
+                Text('古茗效期 v$kAppVersion', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                const SizedBox(height: 6),
+                const Text('作者：元言', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+                const SizedBox(height: 2),
+                const Text('抖音号：hanhaolin215', style: TextStyle(fontSize: 12.5, color: Colors.black54)),
+                const SizedBox(height: 6),
                 Text('数据存在本机，不上传服务器。共 ${store.records.length} 条记录、${store.materials.length} 个物料。',
                     style: const TextStyle(fontSize: 11.5, color: Colors.black45)),
               ],
