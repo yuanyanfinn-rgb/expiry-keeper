@@ -265,31 +265,21 @@ String bucketLabel(Bucket b) {
   }
 }
 
+/// 导出内容（按门店要求）：只保留 物料名称 / 效期 / 状态 三列，每行一条，字段用 `/` 分隔。
+/// 效期用完整时间 `yyyy-MM-dd HH:mm`（不用「今天/明天」这种相对说法，导出到别处也不歧义）。
 String recordsToCsv(List<ExpiryRecord> list) {
-  // 注意：导出不含「物料码」（内部 19 位码，导出给门店/上游用不到）
-  final head = ['物料', '模板号', '份数', '效期', '剩余/过期', '状态', '存放位置', '操作人', '录入时间', '处理方式', '处理人', '备注', '扫码原文'];
   final buf = StringBuffer();
-  buf.writeln(head.map((e) => '"$e"').join(','));
-  final now = DateTime.now().millisecondsSinceEpoch;
   for (final r in list) {
-    final row = [
-      r.materialName,
-      r.templateNo,
-      r.qty.toString(),
-      fmtDT(r.expireAt),
-      r.status == 'done' ? '已处理' : fmtRest(r.expireAt - now),
-      r.status == 'done' ? '已处理' : bucketLabel(bucketOf(r.expireAt)),
-      r.location,
-      r.operator,
-      fmtDT(r.scannedAt),
-      r.doneAct,
-      r.doneBy,
-      r.note,
-      r.raw,
-    ];
-    buf.writeln(row.map((v) => '"${v.replaceAll('"', '""')}"').join(','));
+    final status = r.status == 'done' ? '已处理' : bucketLabel(bucketOf(r.expireAt));
+    buf.writeln('${r.materialName}/${_fullDT(r.expireAt)}/$status');
   }
   return buf.toString();
+}
+
+String _fullDT(int ts) {
+  if (!validTs(ts)) return '时间缺失';
+  final d = DateTime.fromMillisecondsSinceEpoch(ts);
+  return '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
 }
 
 String encodeState(List<MaterialItem> mats, List<ExpiryRecord> recs, Map<String, dynamic> settings) {

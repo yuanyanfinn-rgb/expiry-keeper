@@ -17,15 +17,26 @@ void main() {
         status: status,
       );
 
-  test('CSV 导出不含物料码列（表头和内容都没有）', () {
-    final now = DateTime.now();
-    final r = rec('r1', now.add(const Duration(hours: 5)));
-    final csv = recordsToCsv([r]);
-    final head = csv.split('\n').first;
-    expect(head.contains('物料码'), false, reason: '导出台帐 CSV 不应有物料码列');
-    expect(csv.contains('1704069127987680281'), false, reason: '导出内容不应出现物料码');
-    expect(head.contains('物料'), true);
-    expect(csv.contains('珍珠'), true);
+  test('导出内容：只有 物料名称/效期/状态 三列，用 / 分隔，不含物料码', () {
+    final exp = DateTime(2026, 12, 17, 23, 5);
+    final active = rec('r1', exp);
+    final done = rec('r2', exp, status: 'done');
+    final csv = recordsToCsv([active, done]);
+    final lines = csv.trim().split('\n');
+    expect(lines.length, 2, reason: '每条记录一行');
+    expect(csv.contains('物料码'), false);
+    expect(csv.contains('1704069127987680281'), false);
+    expect(csv.contains(','), false, reason: '不再用逗号 CSV');
+
+    final p0 = lines[0].split('/');
+    expect(p0.length, 3, reason: '每行三列：物料名称/效期/状态');
+    expect(p0[0], '珍珠');
+    expect(p0[1], '2026-12-17 23:05');
+    expect(p0[2], isNotEmpty);
+
+    final p1 = lines[1].split('/');
+    expect(p1.length, 3);
+    expect(p1[2], '已处理');
   });
 
   test('打烊清理：删除效期日期 ≤ 今天的在库记录（含打烊后才到期的），保留明天与已处理', () async {
