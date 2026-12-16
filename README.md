@@ -101,7 +101,7 @@ android/
   app/src/main/java/com/google/zxing/                              zxing-core 3.5.3 源码（Apache-2.0，随仓库携带便于离线构建）
   app/src/main/kotlin/.../MainActivity.kt                         MethodChannel 桥（expiry/scan）
   app/src/main/AndroidManifest.xml                                CAMERA 权限、ScanActivity 注册
-ios/                       iOS 工程（同一份 Dart，macOS 上 flutter build ipa）
+ios/                       iOS 工程（同一份 Dart；CocoaPods 管理依赖，见 ios/Podfile）
 test/                      自动化测试
 ```
 
@@ -185,4 +185,10 @@ Windows 文件句柄被占用。关掉再开的 Android Studio / Gradle 守护�
 数据在本机 SharedPreferences，不联网同步。换机需自行备份。
 
 **Q：iOS 怎么构建？**
-需要 macOS + Xcode：`flutter build ipa --release`。Windows 上无法编译 iOS。
+需要 macOS + Xcode + CocoaPods：
+```bash
+flutter config --no-enable-swift-package-manager   # 本工程 iOS 依赖走 CocoaPods（ios/Podfile）
+cd ios && pod install && cd ..
+flutter build ios --release --no-codesign          # 产出 build/ios/iphoneos/Runner.app（未签名）
+```
+正式发布需配置签名（Xcode 里选 Team 或 `flutter build ipa --release`）。Windows 上无法编译 iOS。
