@@ -8,10 +8,12 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.Camera;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -71,16 +73,32 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
     private volatile boolean released = false;
     private int frameCount = 0;
     private int frameIndex = 0;
+    /** 上一次自动对焦时间：连续 miss 超过 ~1.6s 自动重新对焦一次（小码容易失焦） */
+    private long lastAutoFocusAt = 0;
     private byte[][] previewBuffers;
     private int previewWidth = 0, previewHeight = 0;
 
-        /**
+    /**
      * 裁切档位（按短边比例的中心正方形窗口）。
-     * 取景框 = 屏幕宽 66%（约 713px @1080 屏），居中；屏宽 ↔ 帧短边 1:1，
-     * 框映射到帧约 562~713px。上限取 0.52（≈562px）→ 框外的二维码不会进入裁切窗，不会被识别。
-     * （旧版含 1.0 整幅档，会把框外的码也认出来，已去掉）
+     * 取景框 = 屏幕宽 66%（约 713px @1080 屏），居中；屏宽 ↔ 帧短边 1:1（预览 1080 短边）。
+     * 上限 0.62（≈670px < 713px）→ 整个裁切窗都在框内，框外的二维码不会进来。
+     * 往下覆盖到 0.10（≈108px）→ 小码（成像 100~200px）也能被放大识别。
      */
-    private static final double[] CROP_RATIOS = {0.52, 0.34, 0.22, 0.14, 0.08};
+    private static final double[] CROP_RATIOS = {0.62, 0.42, 0.30, 0.21, 0.15, 0.10};
+
+    /** 整帧快速扫描全部 miss 后，兜底重试（TRY_HARDER + GlobalHistogram）的档位：小码主战场 */
+    private static final double[] HARD_RATIOS = {0.21, 0.30};
+
+    /** 单帧快速扫描时间预算（ms）：宁可丢余下档位让下一帧轮转起点，也不拖慢预览 */
+    private static final long FRAME_BUDGET_MS = 26;
+
+    /** 小于该边长就放大到 UPSCALE_TO（zxing 需要二维码 ≥约 100px；实测码要占窗口 ≥50% 才稳） */
+    private static final int UPSCALE_MIN = 640;
+    private static final int UPSCALE_TO = 700;
+
+    /** 复用的放大缓冲 + x 映射表（只在 worker 线程访问） */
+    private byte[] upscaleBuf = new byte[0];
+    private int[] xLut = new int[0];
 
     private static final Map<DecodeHintType, Object> HINTS_FAST;
     private static final Map<DecodeHintType, Object> HINTS_HARD;
@@ -172,6 +190,16 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         root.setBackgroundColor(Color.BLACK);
 
         surface = new SurfaceView(this);
+        surface.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                    triggerFocus(); // 小码难对焦：点一下屏幕强制对焦（中心）
+                    return true;
+                }
+                return false;
+            }
+        });
         root.addView(surface, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -234,7 +262,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         bottom.setPadding(dp(16), dp(10), dp(16), dp(20));
 
         TextView hint = new TextView(this);
-        hint.setText("对准标签可连续扫；扫到自动记录并提示是否过期");
+        hint.setText("对准标签可连续扫；扫到自动记录并提示是否过期\n小码/远处识别慢：点一下屏幕对焦，或把码放进框内");
         hint.setTextColor(0xCCFFFFFF);
         hint.setTextSize(11.5f);
         bottom.addView(hint);
@@ -484,6 +512,18 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             }
             if (text != null && !released) {
                 handleHit(text);
+            } else if (!released) {
+                // 长时间没识别到 → 自动重新对焦一次（小码/近距离常因失焦而慢）
+                long now = SystemClock.uptimeMillis();
+                if (now - lastAutoFocusAt > 1600) {
+                    lastAutoFocusAt = now;
+                    uiHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            triggerFocus();
+                        }
+                    });
+                }
             }
             decoding = false;
             final byte[] bufToRecycle = data;
@@ -500,7 +540,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
                 uiHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        appendRecent("还没识别到：再靠近些，让二维码填满中间框", C_URGENT);
+                        appendRecent("还没识别到：让码填进中间框；小码可点屏幕对焦", C_URGENT);
                     }
                 });
             }
@@ -637,42 +677,52 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
     }
 
     /**
+     * 每帧扫多个尺度（不再一帧一档轮转），命中立即返回：
+     *  1) 快速扫描：按 CROP_RATIOS 从 frameIndex 轮转起点依次解，全部在框内；
+     *     受 FRAME_BUDGET_MS 预算限制，超时中断，下一帧起点顺延 → 所有档位都能被均匀尝试、不饿死小码档。
+     *  2) 兜底重试：快扫全 miss 且预算尚可时，对 HARD_RATIOS（小码主战场）跑 TRY_HARDER + GlobalHistogram。
      * 不旋转：zxing 对方向鲁棒（基准实测 0/90/180/270 全中），直接喂原始横向帧。
-     * 每帧只解一档（6 帧覆盖全部）：先快速 Hybrid(无 TRY_HARDER)，miss 才重试。
      */
     private String decode(byte[] data, int width, int height) {
-        int w = width, h = height;
-        double ratio = CROP_RATIOS[(frameIndex++) % CROP_RATIOS.length];
+        final long t0 = SystemClock.uptimeMillis();
+        final int w = width, h = height;
+        final int n = CROP_RATIOS.length;
+        final int start = (frameIndex++) % n;
 
-        int left, top, cw, ch;
-        if (ratio >= 0.999) {
-            left = 0; top = 0; cw = w; ch = h;
-        } else {
-            int side = (int) (Math.min(w, h) * ratio);
-            cw = side; ch = side;
-            left = (w - cw) / 2; top = (h - ch) / 2;
+        for (int k = 0; k < n; k++) {
+            if (SystemClock.uptimeMillis() - t0 >= FRAME_BUDGET_MS) break;
+            String r = decodeScale(data, w, h, CROP_RATIOS[(start + k) % n], HINTS_FAST, false);
+            if (r != null) return r;
         }
 
-        byte[] upscaled = null;
-        int outW = cw, outH = ch;
-        if (cw < 700) {
-            float k = 700f / cw;
-            outW = (int) (cw * k);
-            outH = (int) (ch * k);
-            upscaled = upscale(data, w, h, left, top, cw, ch, outW, outH);
+        for (double ratio : HARD_RATIOS) {
+            if (SystemClock.uptimeMillis() - t0 >= FRAME_BUDGET_MS + 14) break;
+            String r = decodeScale(data, w, h, ratio, HINTS_HARD, true);
+            if (r != null) return r;
         }
+        return null;
+    }
+
+    /** 解一个中心正方形尺度：小窗口放大（插值到 UPSCALE_TO），大窗口直接裁原帧 */
+    private String decodeScale(byte[] data, int w, int h, double ratio,
+                               Map<DecodeHintType, Object> hints, boolean alsoGlobal) {
+        int side = (int) (Math.min(w, h) * ratio);
+        if (side < 32) return null;
+        int left = (w - side) / 2;
+        int top = (h - side) / 2;
+
         try {
             PlanarYUVLuminanceSource src;
-            if (upscaled != null) {
-                src = new PlanarYUVLuminanceSource(upscaled, outW, outH, 0, 0, outW, outH, false);
+            if (side < UPSCALE_MIN) {
+                int out = UPSCALE_TO;
+                byte[] buf = upscale(data, w, h, left, top, side, side, out, out);
+                src = new PlanarYUVLuminanceSource(buf, out, out, 0, 0, out, out, false);
             } else {
-                src = new PlanarYUVLuminanceSource(data, w, h, left, top, cw, ch, false);
+                src = new PlanarYUVLuminanceSource(data, w, h, left, top, side, side, false);
             }
-            String r = decodeWith(src, HINTS_FAST, false);
-            if (r != null) return r;
-            return decodeWith(src, HINTS_HARD, true);
+            return decodeWith(src, hints, alsoGlobal);
         } catch (Throwable t) {
-            Log.w(TAG, "decode failed: " + t.getMessage());
+            Log.w(TAG, "decodeScale failed: " + t.getMessage());
             return null;
         }
     }
@@ -691,21 +741,65 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         return null;
     }
 
+    /**
+     * 最近邻放大：复用 byte[] 缓冲与 x 映射表（避免每帧每档分配 ~490KB 和逐像素除法）。
+     * 只填前 outW*outH 字节；调用方同步用完即弃，安全。
+     */
     private byte[] upscale(byte[] src, int srcW, int srcH, int left, int top,
                            int cw, int ch, int outW, int outH) {
-        byte[] out = new byte[outW * outH];
+        int need = outW * outH;
+        if (upscaleBuf.length < need) upscaleBuf = new byte[need];
+        if (xLut.length != outW) xLut = new int[outW];
+        for (int x = 0; x < outW; x++) {
+            int sx = left + (int) ((long) x * cw / outW);
+            if (sx >= srcW) sx = srcW - 1;
+            xLut[x] = sx;
+        }
+        final byte[] out = upscaleBuf;
+        final int[] xm = xLut;
         for (int y = 0; y < outH; y++) {
-            int sy = top + y * ch / outH;
+            int sy = top + (int) ((long) y * ch / outH);
             if (sy >= srcH) sy = srcH - 1;
             int rowBase = sy * srcW;
             int outBase = y * outW;
             for (int x = 0; x < outW; x++) {
-                int sx = left + x * cw / outW;
-                if (sx >= srcW) sx = srcW - 1;
-                out[outBase + x] = src[rowBase + sx];
+                out[outBase + x] = src[rowBase + xm[x]];
             }
         }
         return out;
+    }
+
+    /** 点屏幕触发一次中心对焦（连续对焦模式下临时切单次 AUTO，完成后恢复） */
+    private void triggerFocus() {
+        final Camera c = camera;
+        if (c == null) return;
+        try {
+            Camera.Parameters p = c.getParameters();
+            String mode = p.getFocusMode();
+            if (Camera.Parameters.FOCUS_MODE_AUTO.equals(mode)) {
+                c.autoFocus(null);
+                return;
+            }
+            List<String> modes = p.getSupportedFocusModes();
+            if (modes == null || !modes.contains(Camera.Parameters.FOCUS_MODE_AUTO)) return;
+            p.setFocusMode(Camera.Parameters.FOCUS_MODE_AUTO);
+            c.setParameters(p);
+            c.autoFocus(new Camera.AutoFocusCallback() {
+                @Override
+                public void onAutoFocus(boolean success, Camera cam) {
+                    try {
+                        Camera.Parameters p2 = cam.getParameters();
+                        List<String> ms = p2.getSupportedFocusModes();
+                        if (ms != null && ms.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)) {
+                            p2.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
+                        } else if (ms != null && ms.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO)) {
+                            p2.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO);
+                        }
+                        cam.setParameters(p2);
+                    } catch (Exception ignored) { }
+                }
+            });
+        } catch (Exception ignored) { }
     }
 
     @Override
