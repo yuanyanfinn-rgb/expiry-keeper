@@ -9,7 +9,7 @@ import 'ui/liquid.dart';
 import 'ui/liquid_shader.dart';
 
 /// 界面显示的版本（发版时与 pubspec.yaml 的 version 同步）
-const kAppVersion = '1.15.0';
+const kAppVersion = '1.16.0';
 
 final store = Store();
 
@@ -68,7 +68,7 @@ class RootPage extends StatefulWidget {
   State<RootPage> createState() => _RootPageState();
 }
 
-class _RootPageState extends State<RootPage> {
+class _RootPageState extends State<RootPage> with WidgetsBindingObserver {
   int index = 0;
 
   // 点击过期通知进入 → 直接弹出该物料的处理界面（原生 expiry/launch 通道）
@@ -79,6 +79,7 @@ class _RootPageState extends State<RootPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _launch.setMethodCallHandler((call) async {
       if (call.method == 'openRecord') {
         final id = call.arguments?.toString() ?? '';
@@ -87,6 +88,18 @@ class _RootPageState extends State<RootPage> {
       return null;
     });
     _takePendingRecord();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 回到前台：同步原生在后台的改动（如打烊自动清理）+ 补清理 / 重排定时
+    if (state == AppLifecycleState.resumed) store.onResume();
   }
 
   /// 冷启动：点通知进来时 record id 暂存在原生侧，Dart 准备好后取一次（取完清除）

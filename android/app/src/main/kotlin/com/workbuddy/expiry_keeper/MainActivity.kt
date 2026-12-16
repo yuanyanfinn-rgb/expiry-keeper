@@ -102,6 +102,17 @@ class MainActivity : FlutterActivity() {
                             result.error("SCHEDULE_FAILED", e.message, null)
                         }
                     }
+                    "scheduleClose" -> {
+                        // 每日打烊时间：原生 AlarmManager 每天到点删除今日过期物料（App 不在也能删）
+                        try {
+                            val h = call.argument<Int>("hour") ?: 21
+                            val m = call.argument<Int>("minute") ?: 0
+                            ExpiryCloseScheduler.schedule(this, h, m)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("SCHEDULE_CLOSE_FAILED", e.message, null)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

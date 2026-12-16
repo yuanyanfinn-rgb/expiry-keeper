@@ -1,6 +1,7 @@
 /// 数据仓库：统一读写 + 业务操作。持久化用 SharedPreferences（本地，离线可用）。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 import 'dart:math';
@@ -28,6 +29,16 @@ class Store extends ChangeNotifier {
   int warn2 = 72;
   String lastLoc = '';
 
+  /// 每日打烊时间（门店打烊时刻）：到点自动删除「今日过期物料」。
+  /// 默认 21:00，可在 设置 → 每日打烊时间 修改。
+  int closeH = 21;
+  int closeM = 0;
+
+  Timer? _closeTimer;
+
+  /// 最近一次成功写入的 JSON（用于判断磁盘是否被外部/原生改过）
+  String? _lastSavedJson;
+
   bool loading = true;
 
   /// 写盘失败原因（UI 可读，便于定位"重启后数据没变"这类问题）
@@ -54,12 +65,8 @@ class Store extends ChangeNotifier {
         records = ((j['records'] ?? []) as List)
             .map((e) => ExpiryRecord.fromJson(e as Map<String, dynamic>))
             .toList();
-        final st = (j['settings'] ?? {}) as Map<String, dynamic>;
-        shop = (st['shop'] ?? '').toString();
-        operator = (st['operator'] ?? '').toString();
-        warn1 = numOr(st['warn1'], 24);
-        warn2 = numOr(st['warn2'], 72);
-        lastLoc = (st['lastLoc'] ?? '').toString();
+        _applySettings(j);
+        _lastSavedJson = raw;
         lastLoadError = null;
       } catch (e) {
         // 解析失败：保留空库但记下原因，不清盘、也不 seed，避免覆盖用户数据
@@ -89,6 +96,105 @@ class Store extends ChangeNotifier {
     notifyListeners();
     // 启动时同步一次提醒（覆盖「老记录 / 启动前已有在库记录」的情况）
     _syncReminders();
+    // 启动补清理（若已过今天打烊时间）+ 重排前台定时 / 原生每日打烊闹钟
+    _maybeAutoCloseAndArm();
+  }
+
+  void _applySettings(Map<String, dynamic> j) {
+    final st = (j['settings'] ?? {}) as Map<String, dynamic>;
+    shop = (st['shop'] ?? '').toString();
+    operator = (st['operator'] ?? '').toString();
+    warn1 = numOr(st['warn1'], 24);
+    warn2 = numOr(st['warn2'], 72);
+    lastLoc = (st['lastLoc'] ?? '').toString();
+    closeH = numOr(st['closeH'], 21);
+    if (closeH < 0 || closeH > 23) closeH = 21;
+    closeM = numOr(st['closeM'], 0);
+    if (closeM < 0 || closeM > 59) closeM = 0;
+  }
+
+  /// 删除「今日过期物料」：在库（active）且**效期日期 ≤ 今天（本地日期）**的记录。
+  /// 按日期而不是按时刻比较 —— 例如门店 21:00 打烊，珍珠效期是今天 23:00，
+  /// 效期日期仍是今天 → 属于今日过期物料，打烊时一并删除。
+  /// 已处理（done）/异常（invalid）记录保留。返回删除条数。
+  int cleanupTodayExpired() {
+    final now = DateTime.now();
+    final todayEnd = DateTime(now.year, now.month, now.day + 1).millisecondsSinceEpoch - 1;
+    final before = records.length;
+    records.removeWhere((r) => r.status == 'active' && validTs(r.expireAt) && r.expireAt <= todayEnd);
+    final removed = before - records.length;
+    if (removed > 0) {
+      save();
+      notifyListeners();
+    }
+    return removed;
+  }
+
+  /// 仅 Android 生效：原生闹钟 / 前台定时 / 启动补清理（测试在 macOS 上跑，自动跳过）
+  Future<void> _maybeAutoCloseAndArm() async {
+    if (!Platform.isAndroid) return;
+    final now = DateTime.now();
+    final todayClose = DateTime(now.year, now.month, now.day, closeH, closeM);
+    if (!now.isBefore(todayClose)) {
+      cleanupTodayExpired();
+    }
+    _scheduleCloseTimer();
+    await _syncCloseAlarm();
+  }
+
+  /// 前台定时：到打烊时刻自动清理一次（App 活着时不等原生闹钟）
+  void _scheduleCloseTimer() {
+    if (!Platform.isAndroid) return;
+    _closeTimer?.cancel();
+    final now = DateTime.now();
+    var next = DateTime(now.year, now.month, now.day, closeH, closeM);
+    if (!next.isAfter(now)) next = next.add(const Duration(days: 1));
+    _closeTimer = Timer(next.difference(now), () {
+      cleanupTodayExpired();
+      _scheduleCloseTimer();
+    });
+  }
+
+  /// 把打烊时间同步给原生（AlarmManager 每天打烊时刻触发清理 + 通知，App 不在也能删）
+  Future<void> _syncCloseAlarm() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _notifyChannel
+          .invokeMethod('scheduleClose', {'hour': closeH, 'minute': closeM})
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // 原生没有该通道（旧版 / 测试）→ 仅靠前台定时与启动补清理
+    }
+  }
+
+  /// App 回到前台：若磁盘被原生打烊清理改过，以磁盘为准重新载入；并补清理 / 重排定时
+  Future<void> onResume() async {
+    await reloadFromDiskIfChanged();
+    await _maybeAutoCloseAndArm();
+  }
+
+  /// 磁盘数据与内存不一致时（原生在后台删过记录）以磁盘为准重新载入；不写盘、不 seed
+  Future<void> reloadFromDiskIfChanged() async {
+    if (loading) return;
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.reload();
+      final raw = sp.getString(_kStoreKey);
+      if (raw == null || raw == _lastSavedJson) return;
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      materials = ((j['materials'] ?? []) as List)
+          .map((e) => MaterialItem.fromJson(e as Map<String, dynamic>))
+          .toList();
+      records = ((j['records'] ?? []) as List)
+          .map((e) => ExpiryRecord.fromJson(e as Map<String, dynamic>))
+          .toList();
+      _applySettings(j);
+      _lastSavedJson = raw;
+      _normalize();
+      notifyListeners();
+    } catch (_) {
+      // 读盘失败 / 格式异常：保留内存现状
+    }
   }
 
   /// 把「过期前 2 分钟」的提醒清单发给原生去排闹钟（Android）。
@@ -169,19 +275,24 @@ class Store extends ChangeNotifier {
   Future<bool> save() async {
     try {
       final sp = await SharedPreferences.getInstance();
-      final ok = await sp.setString(
-        _kStoreKey,
-        encodeState(materials, records, {
-          'shop': shop,
-          'operator': operator,
-          'warn1': warn1,
-          'warn2': warn2,
-          'lastLoc': lastLoc,
-        }),
-      );
+      final json = encodeState(materials, records, {
+        'shop': shop,
+        'operator': operator,
+        'warn1': warn1,
+        'warn2': warn2,
+        'lastLoc': lastLoc,
+        'closeH': closeH,
+        'closeM': closeM,
+      });
+      final ok = await sp.setString(_kStoreKey, json);
       await sp.setBool(_kInitKey, true);
       lastSaveError = ok ? null : 'setString 返回 false';
-      if (ok) await _syncReminders();
+      if (ok) {
+        _lastSavedJson = json;
+        await _syncReminders();
+        await _syncCloseAlarm();
+        _scheduleCloseTimer();
+      }
       return ok;
     } catch (e) {
       lastSaveError = e.toString();
@@ -298,21 +409,32 @@ class Store extends ChangeNotifier {
     return rec;
   }
 
+  ExpiryRecord? _recordById(String id) {
+    for (final r in records) {
+      if (r.id == id) return r;
+    }
+    return null;
+  }
+
   void markDone(ExpiryRecord r, {String act = '已用掉', String by = '', String note = ''}) {
-    r.status = 'done';
-    r.doneAt = DateTime.now().millisecondsSinceEpoch;
-    r.doneAct = act;
-    r.doneBy = by;
-    if (note.isNotEmpty) r.note = note;
+    final t = _recordById(r.id);
+    if (t == null) return; // 记录已被打烊清理删除
+    t.status = 'done';
+    t.doneAt = DateTime.now().millisecondsSinceEpoch;
+    t.doneAct = act;
+    t.doneBy = by;
+    if (note.isNotEmpty) t.note = note;
     save();
     notifyListeners();
   }
 
   void restoreActive(ExpiryRecord r) {
-    r.status = 'active';
-    r.doneAt = 0;
-    r.doneBy = '';
-    r.doneAct = '';
+    final t = _recordById(r.id);
+    if (t == null) return;
+    t.status = 'active';
+    t.doneAt = 0;
+    t.doneBy = '';
+    t.doneAct = '';
     save();
     notifyListeners();
   }

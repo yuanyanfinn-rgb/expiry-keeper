@@ -245,6 +245,7 @@ class SettingsPage extends StatelessWidget {
           _item('默认操作人', store.operator.isEmpty ? '未设置' : store.operator, () => _editText(context, '默认操作人', store.operator, (v) {
                 store.operator = v;
               })),
+          _item('每日打烊时间', '${_hm(store.closeH, store.closeM)} · 打烊时自动删除当天过期物料（含打烊后才到期的）', () => _pickCloseTime(context)),
           _section('提醒档位'),
           _item('临期阈值 1', '${store.warn1} 小时（进入「24 小时内」）', () => _editNum(context, '阈值 1（小时）', store.warn1, (v) {
                 store.warn1 = v;
@@ -304,6 +305,30 @@ class SettingsPage extends StatelessWidget {
         trailing: const Icon(Icons.chevron_right, size: 18),
         onTap: onTap,
       ),
+    );
+  }
+
+  static String _hm(int h, int m) => '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
+
+  /// 选择每日打烊时间：到点自动删除「今日过期物料」（效期日期 ≤ 当天，含打烊之后才到期的）
+  Future<void> _pickCloseTime(BuildContext context) async {
+    final t = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: store.closeH, minute: store.closeM),
+      helpText: '每日打烊时间',
+      builder: (ctx, child) => MediaQuery(
+        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
+        child: child!,
+      ),
+    );
+    if (t == null) return;
+    store.closeH = t.hour;
+    store.closeM = t.minute;
+    await store.save();
+    store.refresh();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('打烊时间已设为 ${_hm(store.closeH, store.closeM)}：每天到点自动删除当天过期物料')),
     );
   }
 

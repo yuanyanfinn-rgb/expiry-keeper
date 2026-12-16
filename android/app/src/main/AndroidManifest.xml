@@ -47,6 +47,10 @@
         <receiver
             android:name=".ExpiryAlarmReceiver"
             android:exported="false" />
+        <!-- 每日打烊：到点自动删除「今日过期物料」（效期日期 ≤ 当天） -->
+        <receiver
+            android:name=".ExpiryCloseReceiver"
+            android:exported="false" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

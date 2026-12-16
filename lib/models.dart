@@ -266,14 +266,14 @@ String bucketLabel(Bucket b) {
 }
 
 String recordsToCsv(List<ExpiryRecord> list) {
-  final head = ['物料', '物料码', '模板号', '份数', '效期', '剩余/过期', '状态', '存放位置', '操作人', '录入时间', '处理方式', '处理人', '备注', '扫码原文'];
+  // 注意：导出不含「物料码」（内部 19 位码，导出给门店/上游用不到）
+  final head = ['物料', '模板号', '份数', '效期', '剩余/过期', '状态', '存放位置', '操作人', '录入时间', '处理方式', '处理人', '备注', '扫码原文'];
   final buf = StringBuffer();
   buf.writeln(head.map((e) => '"$e"').join(','));
   final now = DateTime.now().millisecondsSinceEpoch;
   for (final r in list) {
     final row = [
       r.materialName,
-      r.codeId,
       r.templateNo,
       r.qty.toString(),
       fmtDT(r.expireAt),
