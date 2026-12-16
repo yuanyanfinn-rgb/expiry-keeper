@@ -173,116 +173,12 @@ Widget _field(String label, TextEditingController c, {TextInputType? keyboard}) 
   );
 }
 
-/// 手动录入（扫不出或没有二维码时用）
-Future<void> showManualSheet(BuildContext context) async {
-  if (store.materials.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('还没有物料，请先到「物料」页新增')));
-    return;
-  }
-  String matId = store.materials.first.id;
-  DateTime expire = DateTime.now().add(const Duration(hours: 24));
-  final qtyCtrl = TextEditingController(text: '1');
-  final locCtrl = TextEditingController(text: store.lastLoc);
-  final opCtrl = TextEditingController(text: store.operator);
-
-  await showModalBottomSheet<bool>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.white,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setSt) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom + MediaQuery.of(ctx).viewPadding.bottom),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(children: [
-                const Expanded(child: Text('手动录入', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
-                GlassText(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-              ]),
-              _label('物料'),
-              DropdownButtonFormField<String>(
-                initialValue: matId,
-                decoration: const InputDecoration(border: OutlineInputBorder()),
-                items: store.materials
-                    .map((m) => DropdownMenuItem(value: m.id, child: Text(m.name)))
-                    .toList(),
-                onChanged: (v) => setSt(() => matId = v ?? matId),
-              ),
-              const SizedBox(height: 12),
-              _label('效期（现在 + 时长）'),
-              Wrap(
-                spacing: 7,
-                runSpacing: 7,
-                children: [
-                  for (final h in [4, 8, 12, 24, 48, 72, 168])
-                    LiquidChip(
-                      label: h % 24 == 0 && h >= 24 ? '+${h ~/ 24} 天' : '+$h 小时',
-                      onTap: () => setSt(() => expire = DateTime.now().add(Duration(hours: h))),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              LiquidButton(
-                icon: Icons.event,
-                label: '精确时间：${fmtDT(expire.millisecondsSinceEpoch)}',
-                tone: LiquidTone.neutral,
-                onTap: () async {
-                  final d = await showDatePicker(
-                    context: ctx,
-                    initialDate: expire,
-                    firstDate: DateTime.now().subtract(const Duration(days: 30)),
-                    lastDate: DateTime.now().add(const Duration(days: 730)),
-                  );
-                  if (d == null || !ctx.mounted) return;
-                  final t = await showTimePicker(context: ctx, initialTime: TimeOfDay.fromDateTime(expire));
-                  if (t == null) return;
-                  setSt(() => expire = DateTime(d.year, d.month, d.day, t.hour, t.minute));
-                },
-              ),
-              const SizedBox(height: 12),
-              Row(children: [
-                Expanded(child: _field('份数', qtyCtrl, keyboard: TextInputType.number)),
-                const SizedBox(width: 10),
-                Expanded(child: _field('存放位置', locCtrl)),
-              ]),
-              const SizedBox(height: 12),
-              _field('操作人', opCtrl),
-              const SizedBox(height: 16),
-              GlassFilled(
-                onPressed: () {
-                  store.addManual(
-                    materialId: matId,
-                    expireAt: expire.millisecondsSinceEpoch,
-                    qty: int.tryParse(qtyCtrl.text) ?? 1,
-                    location: locCtrl.text.trim(),
-                    operatorName: opCtrl.text.trim(),
-                  );
-                  Navigator.pop(ctx, true);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('已保存 · ${fmtRest(expire.millisecondsSinceEpoch - DateTime.now().millisecondsSinceEpoch)}')),
-                  );
-                },
-                child: const Text('保存'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-/// 处理一条记录
-Future<void> showDoneSheet(BuildContext context, ExpiryRecord r) async {
-  String act = '已用掉';
-  final opCtrl = TextEditingController(text: store.operator);
-  final noteCtrl = TextEditingController();
-  // 居中悬浮弹窗（不是底部弹层）：屏幕中间浮着，带圆角/阴影，键盘弹起自动避让（Dialog 内部处理 viewInsets）
-  await showDialog<bool>(
+/// 统一的居中悬浮弹窗外壳：白底圆角 24、柔和阴影、暗色遮罩、键盘避让（Dialog 自带 viewInsets）、内容可滚
+Future<bool?> _showCenterDialog(
+  BuildContext context,
+  Widget Function(BuildContext ctx, StateSetter setSt) body,
+) {
+  return showDialog<bool>(
     context: context,
     barrierDismissible: true,
     barrierColor: Colors.black.withValues(alpha: 0.45),
@@ -299,70 +195,180 @@ Future<void> showDoneSheet(BuildContext context, ExpiryRecord r) async {
           constraints: const BoxConstraints(maxWidth: 430),
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-            child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(children: [
-                const Expanded(child: Text('处理记录', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
-                GlassText(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-              ]),
-              Container(
-                padding: const EdgeInsets.all(13),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Colors.black.withValues(alpha: 0.08)),
-                ),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('${r.materialName} · ${r.qty} 份', style: const TextStyle(fontSize: 13, color: Colors.black54)),
-                  const SizedBox(height: 3),
-                  Text('效期 ${fmtDT(r.expireAt)}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-                  Text(fmtRest(r.expireAt - DateTime.now().millisecondsSinceEpoch),
-                      style: const TextStyle(fontSize: 12.5, color: Colors.black45)),
-                ]),
-              ),
-              const SizedBox(height: 12),
-              _label('处理方式'),
-              DropdownButtonFormField<String>(
-                initialValue: act,
-                decoration: const InputDecoration(border: OutlineInputBorder()),
-                items: const [
-                  DropdownMenuItem(value: '已用掉', child: Text('已用掉')),
-                  DropdownMenuItem(value: '已废弃', child: Text('已废弃')),
-                  DropdownMenuItem(value: '退回仓库', child: Text('退回仓库')),
-                  DropdownMenuItem(value: '其他', child: Text('其他')),
-                ],
-                onChanged: (v) => setSt(() => act = v ?? act),
-              ),
-              const SizedBox(height: 12),
-              _field('操作人', opCtrl),
-              const SizedBox(height: 12),
-              _field('备注', noteCtrl),
-              const SizedBox(height: 16),
-              GlassFilled(
-                onPressed: () {
-                  store.markDone(r, act: act, by: opCtrl.text.trim(), note: noteCtrl.text.trim());
-                  Navigator.pop(ctx, true);
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已处理：${r.materialName}')));
-                },
-                child: const Text('确认处理'),
-              ),
-              const SizedBox(height: 8),
-              GlassText(
-                onPressed: () {
-                  store.restoreActive(r);
-                  Navigator.pop(ctx, true);
-                },
-                child: const Text('恢复为在库'),
-              ),
-            ],
-            ),
+            child: body(ctx, setSt),
           ),
         ),
       ),
     ),
   );
+}
+
+/// 弹窗右上角「关闭」按钮（带 X 图标）
+Widget _dialogClose(BuildContext ctx) => GlassText(
+      onPressed: () => Navigator.pop(ctx, false),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [Icon(Icons.close, size: 15), SizedBox(width: 3), Text('关闭')],
+      ),
+    );
+
+/// 手动录入（扫不出或没有二维码时用）—— 居中悬浮弹窗
+Future<void> showManualSheet(BuildContext context) async {
+  if (store.materials.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('还没有物料，请先到「物料」页新增')));
+    return;
+  }
+  String matId = store.materials.first.id;
+  DateTime expire = DateTime.now().add(const Duration(hours: 24));
+  final qtyCtrl = TextEditingController(text: '1');
+  final locCtrl = TextEditingController(text: store.lastLoc);
+  final opCtrl = TextEditingController(text: store.operator);
+
+  await _showCenterDialog(context, (ctx, setSt) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(children: [
+          const Expanded(child: Text('手动录入', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
+          _dialogClose(ctx),
+        ]),
+        _label('物料'),
+        DropdownButtonFormField<String>(
+          initialValue: matId,
+          decoration: const InputDecoration(border: OutlineInputBorder()),
+          items: store.materials
+              .map((m) => DropdownMenuItem(value: m.id, child: Text(m.name)))
+              .toList(),
+          onChanged: (v) => setSt(() => matId = v ?? matId),
+        ),
+        const SizedBox(height: 12),
+        _label('效期（现在 + 时长）'),
+        Wrap(
+          spacing: 7,
+          runSpacing: 7,
+          children: [
+            for (final h in [4, 8, 12, 24, 48, 72, 168])
+              LiquidChip(
+                label: h % 24 == 0 && h >= 24 ? '+${h ~/ 24} 天' : '+$h 小时',
+                onTap: () => setSt(() => expire = DateTime.now().add(Duration(hours: h))),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        LiquidButton(
+          icon: Icons.event,
+          label: '精确时间：${fmtDT(expire.millisecondsSinceEpoch)}',
+          tone: LiquidTone.neutral,
+          onTap: () async {
+            final d = await showDatePicker(
+              context: ctx,
+              initialDate: expire,
+              firstDate: DateTime.now().subtract(const Duration(days: 30)),
+              lastDate: DateTime.now().add(const Duration(days: 730)),
+            );
+            if (d == null || !ctx.mounted) return;
+            final t = await showTimePicker(context: ctx, initialTime: TimeOfDay.fromDateTime(expire));
+            if (t == null) return;
+            setSt(() => expire = DateTime(d.year, d.month, d.day, t.hour, t.minute));
+          },
+        ),
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(child: _field('份数', qtyCtrl, keyboard: TextInputType.number)),
+          const SizedBox(width: 10),
+          Expanded(child: _field('存放位置', locCtrl)),
+        ]),
+        const SizedBox(height: 12),
+        _field('操作人', opCtrl),
+        const SizedBox(height: 16),
+        GlassFilled(
+          onPressed: () {
+            store.addManual(
+              materialId: matId,
+              expireAt: expire.millisecondsSinceEpoch,
+              qty: int.tryParse(qtyCtrl.text) ?? 1,
+              location: locCtrl.text.trim(),
+              operatorName: opCtrl.text.trim(),
+            );
+            Navigator.pop(ctx, true);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('已保存 · ${fmtRest(expire.millisecondsSinceEpoch - DateTime.now().millisecondsSinceEpoch)}')),
+            );
+          },
+          child: const Text('保存'),
+        ),
+      ],
+    );
+  });
+}
+
+/// 处理一条记录 —— 居中悬浮弹窗
+Future<void> showDoneSheet(BuildContext context, ExpiryRecord r) async {
+  String act = '已用掉';
+  final opCtrl = TextEditingController(text: store.operator);
+  final noteCtrl = TextEditingController();
+  await _showCenterDialog(context, (ctx, setSt) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(children: [
+          const Expanded(child: Text('处理记录', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
+          _dialogClose(ctx),
+        ]),
+        Container(
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: Colors.black.withValues(alpha: 0.08)),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${r.materialName} · ${r.qty} 份', style: const TextStyle(fontSize: 13, color: Colors.black54)),
+            const SizedBox(height: 3),
+            Text('效期 ${fmtDT(r.expireAt)}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+            Text(fmtRest(r.expireAt - DateTime.now().millisecondsSinceEpoch),
+                style: const TextStyle(fontSize: 12.5, color: Colors.black45)),
+          ]),
+        ),
+        const SizedBox(height: 12),
+        _label('处理方式'),
+        DropdownButtonFormField<String>(
+          initialValue: act,
+          decoration: const InputDecoration(border: OutlineInputBorder()),
+          items: const [
+            DropdownMenuItem(value: '已用掉', child: Text('已用掉')),
+            DropdownMenuItem(value: '已废弃', child: Text('已废弃')),
+            DropdownMenuItem(value: '退回仓库', child: Text('退回仓库')),
+            DropdownMenuItem(value: '其他', child: Text('其他')),
+          ],
+          onChanged: (v) => setSt(() => act = v ?? act),
+        ),
+        const SizedBox(height: 12),
+        _field('操作人', opCtrl),
+        const SizedBox(height: 12),
+        _field('备注', noteCtrl),
+        const SizedBox(height: 16),
+        GlassFilled(
+          onPressed: () {
+            store.markDone(r, act: act, by: opCtrl.text.trim(), note: noteCtrl.text.trim());
+            Navigator.pop(ctx, true);
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已处理：${r.materialName}')));
+          },
+          child: const Text('确认处理'),
+        ),
+        const SizedBox(height: 8),
+        GlassText(
+          onPressed: () {
+            store.restoreActive(r);
+            Navigator.pop(ctx, true);
+          },
+          child: const Text('恢复为在库'),
+        ),
+      ],
+    );
+  });
 }
 
 Future<void> copyToClipboard(String text) async {
