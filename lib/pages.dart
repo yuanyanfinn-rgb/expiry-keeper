@@ -513,8 +513,8 @@ class SettingsPage extends StatelessWidget {
                 store.warn2 = v;
               })),
           _section('数据'),
-          _item('隔天到期物料导出', '3 天内到期的在库物料复制到剪贴板，可粘贴到微信/邮件', () async {
-            final soon = filterExpiringWithin(store.records, hours: store.warn2);
+          _item('隔天到期物料导出', '只导出 3 天内到期的在库物料（不含 24 小时内），复制到剪贴板', () async {
+            final soon = filterExpiringWithin(store.records, fromHours: store.warn1, hours: store.warn2);
             await copyToClipboard(recordsToCsv(soon));
             if (!context.mounted) return;
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已复制 ${soon.length} 条 3 天内到期物料')));
