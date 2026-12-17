@@ -2,9 +2,9 @@
 
 门店物料效期管理 App：扫标签二维码即入账，按到期时间四档分级提醒，可连续扫多张并实时显示是否过期。
 
-- **平台**：Android / iOS（Flutter 一套代码，`ios/` 已就绪）
+- **平台**：Android / iOS（Flutter 一套代码；两端都有原生扫码与本地提醒）
 - **数据**：全部存本机（SharedPreferences），不上传服务器，飞行模式可用
-- **扫码**：原生 Camera + zxing（纯 Java，**不依赖 Google Play 服务**，国产机可用）
+- **扫码**：Android 原生 Camera + zxing（纯 Java，**不依赖 Google Play 服务**，国产机可用）；iOS 原生 AVFoundation（AVCaptureMetadataOutput）
 
 ---
 
@@ -102,6 +102,9 @@ android/
   app/src/main/kotlin/.../MainActivity.kt                         MethodChannel 桥（expiry/scan）
   app/src/main/AndroidManifest.xml                                CAMERA 权限、ScanActivity 注册
 ios/                       iOS 工程（同一份 Dart；CocoaPods 管理依赖，见 ios/Podfile）
+  Runner/QRScannerViewController.swift  原生扫码页（AVFoundation 二维码；完成回传 JSON）
+  Runner/ExpiryChannels.swift           MethodChannel 桥（expiry/scan、expiry/notify、expiry/launch）
+  Runner/ExpiryNotifications.swift      本地通知（过期前 2 分钟提醒、每日打烊提醒、点击通知进处理页）
 test/                      自动化测试
 ```
 
@@ -166,7 +169,7 @@ flutter test
 | 台帐 | 在库 / 已处理 / 全部；处理登记（已用掉/废弃/退回/其他，可撤销） |
 | 导出 | 一键复制，格式为 `物料名称/效期/状态` 每行一条（效期 `yyyy-MM-dd HH:mm`；不含物料码） |
 | 营业/打烊时间 | 设置 → 「每日营业开始时间」（默认 07:00）与「每日打烊时间」（默认 21:00） |
-| 打烊自动清理 | 到打烊时刻把「到**次日营业开始前**已到期」的在库物料归档为「打烊清理」（不再出现在首页/台帐，数据保留，历史物料可查）。例：07:00 营业 / 21:00 打烊 → 今晚 21:00 后到期的、次晨 7:00 前到期的、当天已过期的都清；效期更长的（如解冻生椰乳 3 天）保留。Android 原生 AlarmManager 每日触发（App 不在也清）+ 前台定时 + 启动/回前台补清理，清理后发通知 |
+| 打烊自动清理 | 到打烊时刻把「到**次日营业开始前**已到期」的在库物料归档为「打烊清理」（不再出现在首页/台帐，数据保留，历史物料可查）。例：07:00 营业 / 21:00 打烊 → 今晚 21:00 后到期的、次晨 7:00 前到期的、当天已过期的都清；效期更长的（如解冻生椰乳 3 天）保留。Android 原生 AlarmManager 每日触发（App 不在也清）+ 前台定时 + 启动/回前台补清理，清理后发通知；iOS 用本地通知提醒到点，打开 App（点通知或主动进入）时按同一规则归档 |
 | 历史物料 | 台帐页右上角历史图标 → 选日期查看当天所有物料（支持「按录入日期 / 按效期日期」切换；含已处理与已打烊清理记录） |
 
 ---
@@ -183,6 +186,9 @@ Windows 文件句柄被占用。关掉再开的 Android Studio / Gradle 守护�
 
 **Q：换了电脑 / 重装后数据没了？**
 数据在本机 SharedPreferences，不联网同步。换机需自行备份。
+
+**Q：iOS 支持哪些功能？**
+iOS 与 Android 共用全部 Dart 功能：连续扫码（真机 AVFoundation，模拟器无摄像头会提示改用真机/手动录入）、四档分级、手动录入/处理/台帐/历史/导出 CSV、过期前 2 分钟本地通知（点击通知直达处理页）；打烊时刻发本地通知，iOS 本地通知不能在后台执行代码，打开 App 时按与 Android 相同的边界规则自动归档打烊清理（历史物料可查）。iOS 通知权限在首次启动时请求。
 
 **Q：iOS 怎么构建？**
 需要 macOS + Xcode + CocoaPods：

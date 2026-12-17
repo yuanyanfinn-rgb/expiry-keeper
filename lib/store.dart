@@ -183,9 +183,12 @@ class Store extends ChangeNotifier {
     return list;
   }
 
-  /// 仅 Android 生效：原生闹钟 / 前台定时 / 启动补清理（测试在 macOS 上跑，自动跳过）
+  /// 原生提醒 / 打烊清理支持 Android 与 iOS（测试在 macOS 上跑，自动跳过）
+  bool get _nativeRemindersSupported => Platform.isAndroid || Platform.isIOS;
+
+  /// Android / iOS 生效：原生提醒 / 前台定时 / 启动补清理（测试在 macOS 上跑，自动跳过）
   Future<void> _maybeAutoCloseAndArm() async {
-    if (!Platform.isAndroid) return;
+    if (!_nativeRemindersSupported) return;
     final now = DateTime.now();
     // 仅非营业时间（打烊后 / 次日营业前）自动清理；营业时间内不自动清（过期记录留给店员手动处理）
     if (!inBusinessHours(now)) cleanupAtClose(now);
@@ -195,7 +198,7 @@ class Store extends ChangeNotifier {
 
   /// 前台定时：到打烊时刻自动清理一次（App 活着时不等原生闹钟）
   void _scheduleCloseTimer() {
-    if (!Platform.isAndroid) return;
+    if (!_nativeRemindersSupported) return;
     _closeTimer?.cancel();
     final now = DateTime.now();
     var next = DateTime(now.year, now.month, now.day, closeH, closeM);
@@ -208,7 +211,7 @@ class Store extends ChangeNotifier {
 
   /// 把打烊时间同步给原生（AlarmManager 每天打烊时刻触发清理 + 通知，App 不在也能删）
   Future<void> _syncCloseAlarm() async {
-    if (!Platform.isAndroid) return;
+    if (!_nativeRemindersSupported) return;
     try {
       await _notifyChannel
           .invokeMethod('scheduleClose', {
@@ -253,10 +256,10 @@ class Store extends ChangeNotifier {
     }
   }
 
-  /// 把「过期前 2 分钟」的提醒清单发给原生去排闹钟（Android）。
-  /// 非 Android / 测试环境没有该通道（MissingPluginException）→ 静默忽略。
+  /// 把「过期前 2 分钟」的提醒清单发给原生去排闹钟 / 本地通知（Android / iOS）。
+  /// 其他环境（测试在 macOS 跑）没有该通道（MissingPluginException）→ 静默忽略。
   Future<void> _syncReminders() async {
-    if (!Platform.isAndroid) return; // 测试在 macOS 跑 / iOS 无该通道
+    if (!_nativeRemindersSupported) return;
     try {
       final now = DateTime.now().millisecondsSinceEpoch;
       final items = <Map<String, Object>>[];

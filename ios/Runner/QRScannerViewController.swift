@@ -1,0 +1,469 @@
+import AVFoundation
+import AudioToolbox
+import Flutter
+import UIKit
+
+/// iOS 连续扫码页（AVFoundation 二维码识别）：
+/// 与 Android ScanActivity 对齐 —— 扫到即记录、实时提示是否过期、重复标签不计；
+/// 点「完 成」把全部条目以 JSON 回传 Flutter（{"items":[{raw,code,tpl,exp,qty,name}]}）。
+final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+
+  private let configJson: String
+  private let onDone: (String?) -> Void
+
+  // 配置（来自 Flutter config JSON）
+  private var warn1: Double = 24
+  private var warn2: Double = 72
+  private var matByCode: [String: String] = [:]
+
+  // 相机
+  private let session = AVCaptureSession()
+  private let sessionQueue = DispatchQueue(label: "com.workbuddy.expiry.scan")
+  private var previewLayer: AVCaptureVideoPreviewLayer?
+  private var configured = false
+
+  // 扫描结果
+  private struct Hit {
+    let raw: String
+    let code: String
+    let tpl: String
+    let exp: Int64
+    let qty: Int
+    let name: String
+  }
+
+  private struct Parsed {
+    let code: String
+    let exp: Int64
+    let qty: Int
+    let tpl: String
+  }
+
+  private var items: [Hit] = []
+  private var dupCount = 0
+  private var lastRaw = ""
+  private var lastRawAt: TimeInterval = 0
+  private let dupWindow: TimeInterval = 3.0
+  private var finished = false
+
+  // UI
+  private let topBar = UIView()
+  private let counterLabel = UILabel()
+  private let doneButton = UIButton(type: .system)
+  private let frameView = UIView()
+  private let card = UIView()
+  private let cardTitle = UILabel()
+  private let cardTime = UILabel()
+  private let cardState = UILabel()
+  private let bottomBar = UIView()
+  private let hintLabel = UILabel()
+  private let recentStack = UIStackView()
+  private var recentLines: [(String, UIColor)] = []
+  private var hideCardItem: DispatchWorkItem?
+
+  private static let cExpired = UIColor(red: 0xCF / 255.0, green: 0x37 / 255.0, blue: 0x26 / 255.0, alpha: 1)
+  private static let cUrgent = UIColor(red: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x06 / 255.0, alpha: 1)
+  private static let cSoon = UIColor(red: 0x25 / 255.0, green: 0x63 / 255.0, blue: 0xC9 / 255.0, alpha: 1)
+  private static let cOk = UIColor(red: 0x1F / 255.0, green: 0x8A / 255.0, blue: 0x4C / 255.0, alpha: 1)
+
+  private static let codeRegex = try! NSRegularExpression(
+    pattern: "^\\s*(\\d{6,26})\\s*\\*\\s*(\\d{1,3})\\s*\\*\\s*(\\d{2,4}-\\d{1,2}-\\d{1,2}[ T]\\d{1,2}:\\d{2})\\s*\\*\\s*(\\d{1,4})\\s*\\*\\s*(\\d{1,6})\\s*$"
+  )
+
+  init(configJson: String, onDone: @escaping (String?) -> Void) {
+    self.configJson = configJson
+    self.onDone = onDone
+    super.init(nibName: nil, bundle: nil)
+    parseConfig(configJson)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
+
+  // MARK: - Lifecycle
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = .black
+    buildUI()
+    setupCamera()
+    let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+    view.addGestureRecognizer(tap)
+  }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    if !configured {
+      if !finished { finish(message: "打不开相机，请检查相机是否可用") }
+      return
+    }
+    sessionQueue.async { [weak self] in
+      guard let self = self else { return }
+      if !self.session.isRunning { self.session.startRunning() }
+    }
+  }
+
+  override func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    sessionQueue.async { [weak self] in
+      guard let self = self else { return }
+      if self.session.isRunning { self.session.stopRunning() }
+    }
+  }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    let w = view.bounds.width
+    let h = view.bounds.height
+    let safeTop = view.safeAreaInsets.top
+    let safeBottom = view.safeAreaInsets.bottom
+    previewLayer?.frame = view.bounds
+    topBar.frame = CGRect(x: 0, y: 0, width: w, height: safeTop + 52)
+    counterLabel.frame = CGRect(x: 16, y: safeTop, width: w - 110, height: 52)
+    doneButton.frame = CGRect(x: w - 92, y: safeTop, width: 76, height: 52)
+    let side = w * 0.66
+    frameView.frame = CGRect(x: (w - side) / 2, y: (h - side) / 2, width: side, height: side)
+    card.frame = CGRect(x: 18, y: frameView.frame.maxY + 12, width: w - 36, height: 88)
+    let cw = card.bounds.width
+    cardTitle.frame = CGRect(x: 16, y: 10, width: cw - 32, height: 24)
+    cardTime.frame = CGRect(x: 16, y: 34, width: cw - 32, height: 18)
+    cardState.frame = CGRect(x: 16, y: 54, width: cw - 32, height: 22)
+    let barH = 92 + safeBottom
+    bottomBar.frame = CGRect(x: 0, y: h - barH, width: w, height: barH)
+    hintLabel.frame = CGRect(x: 16, y: 10, width: w - 32, height: 34)
+    recentStack.frame = CGRect(x: 16, y: 48, width: w - 32, height: 42)
+  }
+
+  // MARK: - UI
+
+  private func buildUI() {
+    topBar.backgroundColor = UIColor(white: 0, alpha: 0.7)
+    view.addSubview(topBar)
+
+    counterLabel.text = "已扫 0 件"
+    counterLabel.textColor = .white
+    counterLabel.font = .boldSystemFont(ofSize: 15)
+    topBar.addSubview(counterLabel)
+
+    doneButton.setTitle("完 成", for: .normal)
+    doneButton.setTitleColor(UIColor(red: 0x8A / 255.0, green: 0xB4 / 255.0, blue: 0xF8 / 255.0, alpha: 1), for: .normal)
+    doneButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+    doneButton.addTarget(self, action: #selector(handleDone), for: .touchUpInside)
+    topBar.addSubview(doneButton)
+
+    frameView.backgroundColor = .clear
+    frameView.layer.borderColor = UIColor(white: 1, alpha: 0.8).cgColor
+    frameView.layer.borderWidth = 2
+    frameView.layer.cornerRadius = 16
+    view.addSubview(frameView)
+
+    card.backgroundColor = UIColor(white: 1, alpha: 0.95)
+    card.layer.cornerRadius = 16
+    card.layer.borderWidth = 3
+    card.layer.borderColor = UIColor.clear.cgColor
+    card.isHidden = true
+    view.addSubview(card)
+
+    cardTitle.font = .boldSystemFont(ofSize: 17)
+    cardTitle.textColor = UIColor(white: 0.1, alpha: 1)
+    cardTime.font = .systemFont(ofSize: 13)
+    cardTime.textColor = UIColor(white: 0.42, alpha: 1)
+    cardState.font = .systemFont(ofSize: 13, weight: .semibold)
+    for l in [cardTitle, cardTime, cardState] { card.addSubview(l) }
+
+    bottomBar.backgroundColor = UIColor(white: 0, alpha: 0.6)
+    view.addSubview(bottomBar)
+
+    hintLabel.text = "对准标签可连续扫；扫到自动记录并提示是否过期\n小码/远处识别慢：点一下屏幕对焦，或把码放进框内"
+    hintLabel.textColor = UIColor(white: 1, alpha: 0.8)
+    hintLabel.font = .systemFont(ofSize: 11.5)
+    hintLabel.numberOfLines = 2
+    bottomBar.addSubview(hintLabel)
+
+    recentStack.axis = .vertical
+    recentStack.alignment = .leading
+    recentStack.spacing = 2
+    bottomBar.addSubview(recentStack)
+  }
+
+  // MARK: - Config
+
+  private func parseConfig(_ json: String) {
+    guard let data = json.data(using: .utf8),
+          let any = try? JSONSerialization.jsonObject(with: data),
+          let obj = any as? [String: Any] else { return }
+    if let v = obj["warn1"] as? NSNumber { warn1 = v.doubleValue }
+    if let v = obj["warn2"] as? NSNumber { warn2 = v.doubleValue }
+    if let arr = obj["materials"] as? [[String: Any]] {
+      for m in arr {
+        let code = (m["code"] as? String) ?? ""
+        let name = (m["name"] as? String) ?? ""
+        if !code.isEmpty { matByCode[code] = name }
+      }
+    }
+  }
+
+  // MARK: - Camera
+
+  private func setupCamera() {
+    guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+      ?? AVCaptureDevice.default(for: .video) else { return }
+    do {
+      let input = try AVCaptureDeviceInput(device: device)
+      if session.canAddInput(input) { session.addInput(input) }
+      let output = AVCaptureMetadataOutput()
+      if session.canAddOutput(output) {
+        session.addOutput(output)
+        output.setMetadataObjectsDelegate(self, queue: .main)
+        if output.availableMetadataObjectTypes.contains(.qr) {
+          output.metadataObjectTypes = [.qr]
+        }
+      }
+      let layer = AVCaptureVideoPreviewLayer(session: session)
+      layer.videoGravity = .resizeAspectFill
+      layer.frame = view.bounds
+      if let conn = layer.connection {
+        if #available(iOS 17.0, *) {
+          if conn.isVideoRotationAngleSupported(90) { conn.videoRotationAngle = 90 }
+        } else if conn.isVideoOrientationSupported {
+          conn.videoOrientation = .portrait
+        }
+      }
+      view.layer.insertSublayer(layer, at: 0)
+      previewLayer = layer
+      configureFocus(device)
+      configured = true
+    } catch {
+      configured = false
+    }
+  }
+
+  private func configureFocus(_ device: AVCaptureDevice) {
+    do {
+      try device.lockForConfiguration()
+      if device.isFocusModeSupported(.continuousAutoFocus) {
+        device.focusMode = .continuousAutoFocus
+      }
+      if device.isExposureModeSupported(.continuousAutoExposure) {
+        device.exposureMode = .continuousAutoExposure
+      }
+      device.unlockForConfiguration()
+    } catch { }
+  }
+
+  /// 点屏幕触发一次中心对焦（小码容易失焦）
+  @objc private func handleTap() {
+    guard let device = (session.inputs.first as? AVCaptureDeviceInput)?.device else { return }
+    do {
+      try device.lockForConfiguration()
+      if device.isFocusPointOfInterestSupported {
+        device.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5)
+        if device.isFocusModeSupported(.autoFocus) { device.focusMode = .autoFocus }
+      }
+      if device.isExposurePointOfInterestSupported {
+        device.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5)
+        if device.isExposureModeSupported(.autoExpose) { device.exposureMode = .autoExpose }
+      }
+      device.unlockForConfiguration()
+    } catch { }
+  }
+
+  // MARK: - Metadata
+
+  func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
+    guard !finished else { return }
+    for obj in metadataObjects {
+      guard let code = obj as? AVMetadataMachineReadableCodeObject,
+            code.type == .qr,
+            let raw = code.stringValue, !raw.isEmpty else { continue }
+      handleHit(raw)
+      break
+    }
+  }
+
+  private func handleHit(_ raw: String) {
+    let now = Date().timeIntervalSince1970
+    if raw == lastRaw && now - lastRawAt < dupWindow { return }
+    lastRaw = raw
+    lastRawAt = now
+
+    guard let parsed = parseCode(raw) else {
+      showCard(title: "不是效期标签", time: "没有识别出标准结构", state: "已忽略，请扫物料标签的二维码", color: Self.cUrgent)
+      appendRecent("✗ 非效期标签，已忽略", color: Self.cUrgent)
+      return
+    }
+
+    let codeId = parsed.code
+    let exp = parsed.exp
+    let qty = parsed.qty
+    let tpl = parsed.tpl
+    let name = (matByCode[codeId]?.isEmpty == false) ? matByCode[codeId]! : "未建档物料 \(codeId)"
+    let nowMs = Int64(now * 1000.0)
+    let rest = exp - nowMs
+    let color: UIColor
+    let state: String
+    if rest <= 0 {
+      color = Self.cExpired
+      state = "已过期 \(humanize(-rest))"
+    } else if Double(rest) <= warn1 * 3600000.0 {
+      color = Self.cUrgent
+      state = "24 小时内到期 · 剩 \(humanize(rest))"
+    } else if Double(rest) <= warn2 * 3600000.0 {
+      color = Self.cSoon
+      state = "3 天内到期 · 剩 \(humanize(rest))"
+    } else {
+      color = Self.cOk
+      state = "正常 · 剩 \(humanize(rest))"
+    }
+
+    if items.contains(where: { $0.raw == raw }) {
+      dupCount += 1
+      bumpCounter()
+      showCard(title: name, time: "效期 \(fmtTime(exp))", state: "这个标签本次已扫过，重复不计", color: Self.cUrgent)
+      return
+    }
+
+    items.append(Hit(raw: raw, code: codeId, tpl: tpl, exp: exp, qty: qty, name: name))
+    bumpCounter()
+    showCard(title: name, time: "效期 \(fmtTime(exp))", state: state, color: color)
+    appendRecent("✓ \(name) · \(state)", color: color)
+
+    let fb = UINotificationFeedbackGenerator()
+    if rest <= 0 {
+      fb.notificationOccurred(.error)
+    } else if Double(rest) <= warn1 * 3600000.0 {
+      fb.notificationOccurred(.warning)
+    } else {
+      fb.notificationOccurred(.success)
+    }
+    AudioServicesPlaySystemSound(1104)
+  }
+
+  // MARK: - Parsing
+
+  private func parseCode(_ raw: String) -> Parsed? {
+    let ns = raw as NSString
+    let range = NSRange(location: 0, length: ns.length)
+    guard let m = Self.codeRegex.firstMatch(in: raw, options: [], range: range),
+          m.numberOfRanges >= 6 else { return nil }
+    let code = ns.substring(with: m.range(at: 1))
+    let stamp = ns.substring(with: m.range(at: 3)).trimmingCharacters(in: .whitespaces)
+    guard let exp = parseStamp(stamp) else { return nil }
+    let qty = Int(ns.substring(with: m.range(at: 4))) ?? 1
+    let tpl = ns.substring(with: m.range(at: 5))
+    return Parsed(code: code, exp: exp, qty: qty, tpl: tpl)
+  }
+
+  private func parseStamp(_ s: String) -> Int64? {
+    let v = s.replacingOccurrences(of: "T", with: " ").trimmingCharacters(in: .whitespaces)
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.isLenient = false
+    f.dateFormat = v.range(of: "^\\d{2}-", options: .regularExpression) != nil ? "yy-M-d H:m" : "yyyy-M-d H:m"
+    guard let d = f.date(from: v) else { return nil }
+    return Int64(d.timeIntervalSince1970 * 1000.0)
+  }
+
+  private func humanize(_ ms: Int64) -> String {
+    let day: Int64 = 86400000
+    let hour: Int64 = 3600000
+    let min: Int64 = 60000
+    let d = ms / day
+    let h = (ms % day) / hour
+    let m = (ms % hour) / min
+    if d > 0 { return "\(d) 天" + (h > 0 ? " \(h) 小时" : "") }
+    if h > 0 { return "\(h) 小时" + (m > 0 ? " \(m) 分" : "") }
+    return "\(max(1, m)) 分钟"
+  }
+
+  private func fmtTime(_ ts: Int64) -> String {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "zh_CN")
+    f.dateFormat = "M月d日 HH:mm"
+    return f.string(from: Date(timeIntervalSince1970: Double(ts) / 1000.0))
+  }
+
+  // MARK: - Feedback UI
+
+  private func bumpCounter() {
+    counterLabel.text = "已扫 \(items.count) 件" + (dupCount > 0 ? "（重复 \(dupCount)）" : "")
+  }
+
+  private func showCard(title: String, time: String, state: String, color: UIColor) {
+    hideCardItem?.cancel()
+    cardTitle.text = title
+    cardTime.text = time
+    cardState.text = state
+    cardState.textColor = color
+    card.layer.borderColor = color.cgColor
+    card.isHidden = false
+    card.alpha = 1
+    view.bringSubviewToFront(card)
+    let work = DispatchWorkItem { [weak self] in
+      UIView.animate(withDuration: 0.2, animations: {
+        self?.card.alpha = 0
+      }, completion: { _ in
+        self?.card.isHidden = true
+      })
+    }
+    hideCardItem = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2.8, execute: work)
+  }
+
+  private func appendRecent(_ line: String, color: UIColor) {
+    recentLines.append((line, color))
+    while recentLines.count > 3 { recentLines.removeFirst() }
+    for v in recentStack.arrangedSubviews { v.removeFromSuperview() }
+    var idx = recentLines.count - 1
+    while idx >= 0 {
+      let entry = recentLines[idx]
+      let label = UILabel()
+      label.text = entry.0
+      let isNewest = idx == recentLines.count - 1
+      label.textColor = isNewest ? entry.1 : UIColor(white: 1, alpha: 0.6)
+      label.font = .systemFont(ofSize: isNewest ? 12.5 : 11.5)
+      recentStack.addArrangedSubview(label)
+      idx -= 1
+    }
+  }
+
+  // MARK: - Finish
+
+  @objc private func handleDone() {
+    finish()
+  }
+
+  private func finish(message: String? = nil) {
+    guard !finished else { return }
+    finished = true
+    hideCardItem?.cancel()
+    sessionQueue.async { [weak self] in
+      if self?.session.isRunning == true { self?.session.stopRunning() }
+    }
+    let out: String
+    if let message = message {
+      out = "__ERR__" + message
+    } else {
+      let payload: [String: Any] = [
+        "items": items.map {
+          ["raw": $0.raw, "code": $0.code, "tpl": $0.tpl, "exp": $0.exp, "qty": $0.qty, "name": $0.name] as [String: Any]
+        }
+      ]
+      if let d = try? JSONSerialization.data(withJSONObject: payload),
+         let s = String(data: d, encoding: .utf8) {
+        out = s
+      } else {
+        out = "{\"items\":[]}"
+      }
+    }
+    let cb = onDone
+    if presentingViewController != nil || navigationController != nil || parent != nil {
+      dismiss(animated: true) { cb(out) }
+    } else {
+      cb(out)
+    }
+  }
+}

@@ -5,12 +5,16 @@ import UIKit
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   override func application(
     _ application: UIApplication,
-    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
+    // 通知代理 + 申请本地通知权限（效期提醒 / 打烊提醒）
+    ExpiryNotifications.shared.setup()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    // 原生通道：扫码 / 提醒 / 通知点击进入处理界面
+    ExpiryChannels.shared.register(messenger: engineBridge.applicationRegistrar.messenger())
   }
 }
