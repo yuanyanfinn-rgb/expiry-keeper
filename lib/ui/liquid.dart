@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'liquid_shader.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 /// 液态玻璃（Liquid Glass）风格的共用组件与动效
 /// - LiquidGlass / LiquidButton / LiquidIconButton / LiquidFab / LiquidChip
@@ -69,7 +70,7 @@ class LiquidGlass extends StatelessWidget {
         ? Colors.white.withValues(alpha: 0.12)
         : Color.lerp(base, Colors.black, 0.14)!.withValues(alpha: 0.46);
 
-    return LayoutBuilder(builder: (context, constraints) {
+    return _GlassIntrinsicBox(child: LayoutBuilder(builder: (context, constraints) {
       // 用组件实际尺寸推算「圆角 / 短边」比例（GLSL 折射用）
       final mw = constraints.maxWidth.isFinite ? constraints.maxWidth : 160.0;
       final mh = constraints.maxHeight.isFinite ? constraints.maxHeight : 48.0;
@@ -226,7 +227,7 @@ class LiquidGlass extends StatelessWidget {
         child: body,
       ),
     );
-    });
+    }));
   }
 }
 
@@ -891,4 +892,32 @@ class _GroupIconButtonState extends State<_GroupIconButton> {
     }
     return w;
   }
+}
+
+/// 阻断「固有尺寸(intrinsic)」查询穿透到 [LiquidGlass] 内部的 LayoutBuilder：
+/// AlertDialog 的 actions 会先问按钮的固有宽高，而 LayoutBuilder 不支持 intrinsic
+/// （debug 下直接抛 assert，导致弹窗不渲染）。这里返回一个保守的按钮尺寸，
+/// 正常布局仍按实际约束走。
+class _GlassIntrinsicBox extends SingleChildRenderObjectWidget {
+  const _GlassIntrinsicBox({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderGlassIntrinsicBox();
+}
+
+class _RenderGlassIntrinsicBox extends RenderProxyBox {
+  static const double _w = 72;
+  static const double _h = 40;
+
+  @override
+  double computeMinIntrinsicWidth(double height) => _w;
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => _w;
+
+  @override
+  double computeMinIntrinsicHeight(double width) => _h;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => _h;
 }
