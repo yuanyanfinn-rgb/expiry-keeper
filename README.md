@@ -87,6 +87,28 @@ Gradle 发行版与 Maven 仓库**已经**指向国内镜像（腾讯云 + 阿�
 
 ---
 
+## iOS 真机安装（自行签名）
+
+Release 页提供 `guming-expiry-v1.22.0-unsigned.ipa`（未签名，约 7.3MB）。iPhone 不能直接装未签名包，需要用自己的 Apple ID 重签，三种方式：
+
+### 方式 A：Sideloadly（Windows / macOS，最简单）
+1. 装 [Sideloadly](https://sideloadly.io/)（Windows 另需官方版 iTunes + iCloud）；
+2. 手机连电脑并信任，把 ipa 拖进 Sideloadly，填自己的 Apple ID，点 Start；
+3. 手机 **设置 → 通用 → VPN与设备管理** 信任开发者描述文件后打开 App。
+4. 免费 Apple ID 签名 **7 天有效**，到期再点一次 Start 覆盖安装（数据不丢）；付费账号（$99/年）1 年。
+
+### 方式 B：AltStore（可自动续签）
+按 [altstore.io](https://altstore.io/) 装 AltServer/AltStore，在 AltStore 里安装 ipa；每 7 天同一 Wi-Fi 下点刷新续签。
+
+### 方式 C：Xcode 自己签名（需要 Mac）
+1. 装 Flutter 3.50.x + Xcode，克隆本仓库 `flutter pub get`；
+2. Xcode → Settings → Accounts 登录 Apple ID；打开 `ios/Runner.xcworkspace` → Runner → Signing & Capabilities → 选自己的 Team；
+3. `flutter build ipa --release`，用 Xcode Devices and Simulators / `ideviceinstaller` / Apple Configurator 2 装到手机。
+
+> 免费账号限制：7 天过期、最多 3 个 App、需开两步验证；数据存本机，覆盖安装不丢、卸载重装会清空。需 iOS 15+ 真机（模拟器无相机不能扫码）。给别人分发最省事是付费账号 + TestFlight 链接。
+
+---
+
 ## 仓库结构
 
 ```
