@@ -9,7 +9,7 @@ import 'ui/liquid.dart';
 import 'ui/liquid_shader.dart';
 
 /// 界面显示的版本（发版时与 pubspec.yaml 的 version 同步）
-const kAppVersion = '1.23.2';
+const kAppVersion = '1.24.0';
 
 final store = Store();
 
@@ -272,13 +272,13 @@ class HomePage extends StatelessWidget {
           const SizedBox(height: 12),
           Row(
             children: [
-              _stat('已过期', expired, kExpired),
+              _stat(context, Bucket.expired, expired),
               const SizedBox(width: 8),
-              _stat('24 小时内', urgent, kUrgent),
+              _stat(context, Bucket.urgent, urgent),
               const SizedBox(width: 8),
-              _stat('3 天内', soon, kSoon),
+              _stat(context, Bucket.soon, soon),
               const SizedBox(width: 8),
-              _stat('正常', ok, kOk),
+              _stat(context, Bucket.ok, ok),
             ],
           ),
           const SizedBox(height: 14),
@@ -324,89 +324,36 @@ class HomePage extends StatelessWidget {
         out.add(EnterTransition(
           key: ValueKey('rec-${r.id}'),
           index: out.length,
-          child: _recordCard(context, r, b),
+          child: recordCard(context, r, b),
         ));
       }
     }
     return out;
   }
 
-  Widget _recordCard(BuildContext context, ExpiryRecord r, Bucket b) {
+  /// 首页四档统计卡：点进去看该档下的物料明细（按后厨/前台/未分类分组）
+  Widget _stat(BuildContext context, Bucket b, int n) {
     final color = bucketColor(b);
-    final rest = r.expireAt - DateTime.now().millisecondsSinceEpoch;
-    return Card(
-      elevation: 0,
-      margin: const EdgeInsets.only(bottom: 8),
-      color: Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: Colors.black.withValues(alpha: 0.06)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 11, 10, 11),
-        child: Row(
-          children: [
-            Container(width: 3, height: 44, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2))),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(r.materialName,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                      ),
-                      const SizedBox(width: 6),
-                      Text('${r.qty} 份', style: const TextStyle(fontSize: 11.5, color: Colors.black45)),
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: color.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(fmtRest(rest), style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w500)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text('效期 ${fmtDT(r.expireAt)}${r.location.isNotEmpty ? ' · ${r.location}' : ''}${r.operator.isNotEmpty ? ' · ${r.operator}' : ''}',
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, color: Colors.black54)),
-                ],
-              ),
-            ),
-            LiquidButton(
-              label: '处理',
-              compact: true,
-              expand: false,
-              color: color,
-              radius: 12,
-              onTap: () => showDoneSheet(context, r),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _stat(String label, int n, Color color) {
     return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(13),
-          border: Border.all(color: Colors.black.withValues(alpha: 0.06)),
-        ),
-        child: Column(
-          children: [
-            CountUp(value: n, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: n == 0 ? Colors.black26 : color)),
-            Text(label, style: const TextStyle(fontSize: 11, color: Colors.black45)),
-          ],
+      child: GestureDetector(
+        onTap: () {
+          Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => BucketDetailPage(bucket: b),
+          ));
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(color: Colors.black.withValues(alpha: 0.06)),
+          ),
+          child: Column(
+            children: [
+              CountUp(value: n, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: n == 0 ? Colors.black26 : color)),
+              Text(bucketLabel(b), style: const TextStyle(fontSize: 11, color: Colors.black45)),
+            ],
+          ),
         ),
       ),
     );

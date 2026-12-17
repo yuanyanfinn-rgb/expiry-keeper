@@ -5,6 +5,149 @@ import 'models.dart';
 import 'scan.dart';
 import 'ui/liquid.dart';
 
+/// 在库记录卡（首页与「分档明细」共用）：左侧状态色条 + 物料名 + 倒计时 + 处理按钮
+Widget recordCard(BuildContext context, ExpiryRecord r, Bucket b) {
+  final color = bucketColor(b);
+  final rest = r.expireAt - DateTime.now().millisecondsSinceEpoch;
+  return Card(
+    elevation: 0,
+    margin: const EdgeInsets.only(bottom: 8),
+    color: Colors.white,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+      side: BorderSide(color: Colors.black.withValues(alpha: 0.06)),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(12, 11, 10, 11),
+      child: Row(
+        children: [
+          Container(width: 3, height: 44, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2))),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(r.materialName,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                    ),
+                    const SizedBox(width: 6),
+                    Text('${r.qty} 份', style: const TextStyle(fontSize: 11.5, color: Colors.black45)),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(fmtRest(rest), style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w500)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text('效期 ${fmtDT(r.expireAt)}${r.location.isNotEmpty ? ' · ${r.location}' : ''}${r.operator.isNotEmpty ? ' · ${r.operator}' : ''}',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: Colors.black54)),
+              ],
+            ),
+          ),
+          LiquidButton(
+            label: '处理',
+            compact: true,
+            expand: false,
+            color: color,
+            radius: 12,
+            onTap: () => showDoneSheet(context, r),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// 首页统计卡点进来的分档明细：该档下的在库物料，按 后厨物料 / 前台物料 / 未分类 分组
+class BucketDetailPage extends StatelessWidget {
+  final Bucket bucket;
+  const BucketDetailPage({super.key, required this.bucket});
+
+  /// 记录 → 物料分类（未建档或未分类都归「未分类」）
+  static String _catOf(ExpiryRecord r) {
+    final m = store.materialByCode(r.codeId) ?? store.materialById(r.materialId);
+    return normalizeMaterialCategory(m?.category);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // store 变更（处理/恢复）后自动刷新
+    return AnimatedBuilder(
+      animation: store,
+      builder: (context, _) {
+        final list = store.groupActive()[bucket]!;
+        final color = bucketColor(bucket);
+        final groups = <String, List<ExpiryRecord>>{
+          kMaterialCatKitchen: [],
+          kMaterialCatFront: [],
+          kMaterialCatNone: [],
+        };
+        for (final r in list) {
+          groups[_catOf(r)]!.add(r);
+        }
+
+        final children = <Widget>[];
+        var idx = 0;
+        for (final cat in const [kMaterialCatKitchen, kMaterialCatFront, kMaterialCatNone]) {
+          final group = groups[cat]!;
+          if (group.isEmpty) continue;
+          children.add(Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 6, left: 2),
+            child: Row(
+              children: [
+                Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+                const SizedBox(width: 8),
+                Text(materialCategoryLabel(cat), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                const SizedBox(width: 8),
+                Text('${group.length} 件', style: const TextStyle(fontSize: 12, color: Colors.black45)),
+              ],
+            ),
+          ));
+          for (final r in group) {
+            children.add(EnterTransition(
+              key: ValueKey('bd-${r.id}'),
+              index: idx++,
+              child: recordCard(context, r, bucket),
+            ));
+          }
+        }
+
+        return Scaffold(
+          appBar: AppBar(
+            title: Text('${bucketLabel(bucket)} · ${list.length} 件',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+          ),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+            children: [
+              if (list.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 48),
+                  child: Center(
+                    child: Text('「${bucketLabel(bucket)}」下暂无在库物料',
+                        style: const TextStyle(fontSize: 14, color: Colors.black45)),
+                  ),
+                )
+              else
+                ...children,
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 class MaterialsPage extends StatefulWidget {
   const MaterialsPage({super.key});
 
@@ -370,10 +513,11 @@ class SettingsPage extends StatelessWidget {
                 store.warn2 = v;
               })),
           _section('数据'),
-          _item('导出台帐 CSV', '复制到剪贴板，可粘贴到微信/邮件', () async {
-            await copyToClipboard(recordsToCsv(store.records.where((r) => r.status != 'cleared').toList()));
+          _item('隔天到期物料导出', '3 天内到期的在库物料复制到剪贴板，可粘贴到微信/邮件', () async {
+            final soon = filterExpiringWithin(store.records, hours: store.warn2);
+            await copyToClipboard(recordsToCsv(soon));
             if (!context.mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已复制 ${store.records.length} 条记录')));
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已复制 ${soon.length} 条 3 天内到期物料')));
           }),
           _item('清理异常记录', '效期缺失或损坏、无法判断的条目（${store.invalidCount} 条）', () {
             if (store.invalidCount == 0) {

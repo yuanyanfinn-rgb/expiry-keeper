@@ -311,6 +311,18 @@ String recordsToCsv(List<ExpiryRecord> list) {
   return buf.toString();
 }
 
+/// 「隔天到期物料导出」筛选：将在 [hours] 小时内到期的**在库**记录（不含已过期）。
+/// 默认 hours = warn2（临期阈值 2，即「3 天内」的窗口）。
+List<ExpiryRecord> filterExpiringWithin(List<ExpiryRecord> all,
+    {required int hours, int? now}) {
+  final t = now ?? DateTime.now().millisecondsSinceEpoch;
+  return all.where((r) {
+    if (r.status != 'active') return false;
+    final rest = r.expireAt - t;
+    return rest > 0 && rest <= hours * 3600000;
+  }).toList();
+}
+
 String _fullDT(int ts) {
   if (!validTs(ts)) return '时间缺失';
   final d = DateTime.fromMillisecondsSinceEpoch(ts);
