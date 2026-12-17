@@ -136,6 +136,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         int color = C_OK;
         String l1 = "";
         String l2 = "";
+        float cardW, cardH;    // 实测卡尺寸（首帧为 0 时用估算值）
         long lastSeen;
         Label(String raw) { this.raw = raw; }
     }
@@ -327,12 +328,12 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             strokePaint.setStrokeWidth(1.5f * getResources().getDisplayMetrics().density);
             badgeTextPaint.setColor(Color.WHITE);
             badgeTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
-            badgeTextPaint.setTextSize(sp(11));
+            badgeTextPaint.setTextSize(sp(9.5f));
             l1Paint.setColor(0xFF14181F);
             l1Paint.setTypeface(Typeface.DEFAULT_BOLD);
-            l1Paint.setTextSize(sp(12));
+            l1Paint.setTextSize(sp(10.5f));
             l2Paint.setColor(0xFF6B7280);
-            l2Paint.setTextSize(sp(11));
+            l2Paint.setTextSize(sp(9.5f));
         }
 
         @Override
@@ -357,14 +358,16 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             lb.x += (lb.tx - lb.x) * 0.35f;
             lb.y += (lb.ty - lb.y) * 0.35f;
 
-            float pad = dp(10);
-            float badgeH = dp(19);
-            float lineH = sp(15);
-            float badgeW = badgeTextPaint.measureText(lb.badge) + dp(14);
+            float pad = dp(8);
+            float badgeH = dp(16);
+            float lineH = sp(13);
+            float badgeW = badgeTextPaint.measureText(lb.badge) + dp(12);
             float w1 = l1Paint.measureText(lb.l1);
             float w2 = l2Paint.measureText(lb.l2);
             float cardW = Math.max(badgeW, Math.max(w1, w2)) + pad * 2;
-            float cardH = pad + badgeH + dp(4) + lineH + dp(1) + lineH + pad;
+            float cardH = pad + badgeH + dp(3) + lineH + dp(1) + lineH + pad;
+            lb.cardW = cardW;
+            lb.cardH = cardH;
 
             float left = lb.x, top = lb.y;
             rect.set(left, top, left + cardW, top + cardH);
@@ -375,10 +378,10 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             // 状态角标（左上胶囊）
             rect.set(left + pad, top + pad, left + pad + badgeW, top + pad + badgeH);
             badgeBgPaint.setColor(lb.color);
-            canvas.drawRoundRect(rect, dp(9), dp(9), badgeBgPaint);
-            canvas.drawText(lb.badge, left + pad + dp(7), top + pad + badgeH - dp(5), badgeTextPaint);
+            canvas.drawRoundRect(rect, dp(8), dp(8), badgeBgPaint);
+            canvas.drawText(lb.badge, left + pad + dp(6), top + pad + badgeH - dp(4), badgeTextPaint);
 
-            float ty = top + pad + badgeH + dp(4) + lineH - dp(3);
+            float ty = top + pad + badgeH + dp(3) + lineH - dp(2);
             canvas.drawText(lb.l1, left + pad, ty, l1Paint);
             canvas.drawText(lb.l2, left + pad, ty + lineH + dp(1), l2Paint);
         }
@@ -397,7 +400,8 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         if (minX > maxX) return;
         float w = overlay.getWidth(), h = overlay.getHeight();
         if (w <= 0 || h <= 0) return;
-        float cardW = dp(120), cardH = dp(76); // 估算值，绘制时按实际内容画
+        float cardW = lb.cardW > 0 ? lb.cardW : dp(110); // 首帧未实测时的估算
+        float cardH = lb.cardH > 0 ? lb.cardH : dp(60);
         float cx = (minX + maxX) / 2f;
         float top = maxY + dp(6);
         float left = cx - cardW / 2f;
@@ -407,6 +411,47 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         if (top < dp(56)) top = dp(56);
         lb.tx = left;
         lb.ty = top;
+    }
+
+    /**
+     * 标注卡两两防重叠：重叠的按最小穿透轴推开（等分位移），迭代两轮收敛。
+     * 只改目标位置 tx/ty，绘制端继续平滑跟随，视觉上是缓慢让位。
+     */
+    private void resolveOverlaps(List<Label> snap) {
+        int n = snap.size();
+        if (n < 2) return;
+        float w = overlay.getWidth(), h = overlay.getHeight();
+        if (w <= 0 || h <= 0) return;
+        float gap = dp(3);
+        for (int iter = 0; iter < 2; iter++) {
+            for (int i = 0; i < n; i++) {
+                for (int j = i + 1; j < n; j++) {
+                    Label a = snap.get(i), b = snap.get(j);
+                    float aw = a.cardW > 0 ? a.cardW : dp(110), ah = a.cardH > 0 ? a.cardH : dp(60);
+                    float bw = b.cardW > 0 ? b.cardW : dp(110), bh = b.cardH > 0 ? b.cardH : dp(60);
+                    float overlapX = Math.min(a.tx + aw, b.tx + bw) - Math.max(a.tx, b.tx);
+                    float overlapY = Math.min(a.ty + ah, b.ty + bh) - Math.max(a.ty, b.ty);
+                    if (overlapX <= 0 || overlapY <= 0) continue;
+                    if (overlapX <= overlapY) {
+                        float push = (overlapX + gap) / 2f;
+                        if (a.tx + aw / 2f <= b.tx + bw / 2f) { a.tx -= push; b.tx += push; }
+                        else { a.tx += push; b.tx -= push; }
+                    } else {
+                        float push = (overlapY + gap) / 2f;
+                        if (a.ty + ah / 2f <= b.ty + bh / 2f) { a.ty -= push; b.ty += push; }
+                        else { a.ty += push; b.ty -= push; }
+                    }
+                }
+            }
+        }
+        // 推开后夹回屏内
+        for (Label lb : snap) {
+            float cw = lb.cardW > 0 ? lb.cardW : dp(110), ch = lb.cardH > 0 ? lb.cardH : dp(60);
+            if (lb.tx < dp(6)) lb.tx = dp(6);
+            if (lb.tx + cw > w - dp(6)) lb.tx = Math.max(dp(6), w - cw - dp(6));
+            if (lb.ty < dp(56)) lb.ty = dp(56);
+            if (lb.ty + ch > h - dp(20)) lb.ty = Math.max(dp(56), h - ch - dp(20));
+        }
     }
 
     /** 缓冲坐标 → 屏幕坐标（setDisplayOrientation(90)，预览拉伸铺满 SurfaceView） */
@@ -435,6 +480,8 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             while (it.hasNext()) {
                 if (now - it.next().getValue().lastSeen > LABEL_TTL_MS) it.remove();
             }
+            // 同框多卡两两避让，防止标注互相叠压
+            resolveOverlaps(new ArrayList<>(labels.values()));
         }
         uiHandler.post(new Runnable() {
             @Override

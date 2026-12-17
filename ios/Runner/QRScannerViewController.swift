@@ -278,6 +278,46 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
       labelViews[raw] = nil
       labelLastSeen[raw] = nil
     }
+    // 同框多卡两两避让，防止标注互相叠压
+    resolveLabelOverlaps()
+  }
+
+  /// 标注卡两两防重叠：重叠的按最小穿透轴推开（等分位移），迭代两轮收敛，最后夹回屏内
+  private func resolveLabelOverlaps() {
+    // 按 key 排序保证逐帧顺序稳定，避免字典遍历顺序抖动
+    let views = labelViews.sorted { $0.key < $1.key }.map { $0.value }
+    guard views.count > 1 else { return }
+    let w = labelContainer.bounds.width, h = labelContainer.bounds.height
+    guard w > 0, h > 0 else { return }
+    let gap: CGFloat = 3
+    for _ in 0..<2 {
+      for i in 0..<views.count {
+        for j in (i + 1)..<views.count {
+          let a = views[i], b = views[j]
+          var fa = a.frame, fb = b.frame
+          let overlapX = min(fa.maxX, fb.maxX) - max(fa.minX, fb.minX)
+          let overlapY = min(fa.maxY, fb.maxY) - max(fa.minY, fb.minY)
+          guard overlapX > 0, overlapY > 0 else { continue }
+          if overlapX <= overlapY {
+            let push = (overlapX + gap) / 2
+            if fa.midX <= fb.midX { fa.origin.x -= push; fb.origin.x += push }
+            else { fa.origin.x += push; fb.origin.x -= push }
+          } else {
+            let push = (overlapY + gap) / 2
+            if fa.midY <= fb.midY { fa.origin.y -= push; fb.origin.y += push }
+            else { fa.origin.y += push; fb.origin.y -= push }
+          }
+          a.frame = fa; b.frame = fb
+        }
+      }
+    }
+    // 推开后夹回屏内
+    for v in views {
+      var f = v.frame
+      f.origin.x = max(6, min(f.origin.x, w - f.width - 6))
+      f.origin.y = max(56, min(f.origin.y, h - f.height - 20))
+      v.frame = f
+    }
   }
 
   /// 更新/创建某个二维码的下方标注卡
@@ -510,18 +550,18 @@ private final class CodeLabelView: UIView {
     layer.borderWidth = 1.5
     layer.borderColor = UIColor.clear.cgColor
 
-    badgeBg.layer.cornerRadius = 9
+    badgeBg.layer.cornerRadius = 8
     badgeLabel.textColor = .white
-    badgeLabel.font = .boldSystemFont(ofSize: 11)
+    badgeLabel.font = .boldSystemFont(ofSize: 9.5)
     addSubview(badgeBg)
     badgeBg.addSubview(badgeLabel)
 
     line1.textColor = UIColor(white: 0.08, alpha: 1)
-    line1.font = .boldSystemFont(ofSize: 12)
+    line1.font = .boldSystemFont(ofSize: 10.5)
     addSubview(line1)
 
     line2.textColor = UIColor(white: 0.42, alpha: 1)
-    line2.font = .systemFont(ofSize: 11)
+    line2.font = .systemFont(ofSize: 9.5)
     addSubview(line2)
   }
 
@@ -542,23 +582,23 @@ private final class CodeLabelView: UIView {
     let badgeSize = badgeLabel.sizeThatFits(CGSize(width: size.width, height: 20))
     let w1 = line1.sizeThatFits(size)
     let w2 = line2.sizeThatFits(size)
-    let pad: CGFloat = 10
-    let badgeH: CGFloat = 19
-    let lineH: CGFloat = 15
-    let w = max(badgeSize.width + 14, max(w1.width, w2.width)) + pad * 2
-    let h = pad + badgeH + 4 + lineH + 1 + lineH + pad
+    let pad: CGFloat = 8
+    let badgeH: CGFloat = 16
+    let lineH: CGFloat = 13
+    let w = max(badgeSize.width + 12, max(w1.width, w2.width)) + pad * 2
+    let h = pad + badgeH + 3 + lineH + 1 + lineH + pad
     return CGSize(width: ceil(w), height: ceil(h))
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    let pad: CGFloat = 10
-    let badgeH: CGFloat = 19
-    let lineH: CGFloat = 15
-    let badgeW = badgeLabel.sizeThatFits(CGSize(width: bounds.width, height: 20)).width + 14
+    let pad: CGFloat = 8
+    let badgeH: CGFloat = 16
+    let lineH: CGFloat = 13
+    let badgeW = badgeLabel.sizeThatFits(CGSize(width: bounds.width, height: 20)).width + 12
     badgeBg.frame = CGRect(x: pad, y: pad, width: badgeW, height: badgeH)
-    badgeLabel.frame = badgeBg.bounds.insetBy(dx: 7, dy: 2)
-    line1.frame = CGRect(x: pad, y: pad + badgeH + 4, width: bounds.width - pad * 2, height: lineH)
-    line2.frame = CGRect(x: pad, y: pad + badgeH + 4 + lineH + 1, width: bounds.width - pad * 2, height: lineH)
+    badgeLabel.frame = badgeBg.bounds.insetBy(dx: 6, dy: 2)
+    line1.frame = CGRect(x: pad, y: pad + badgeH + 3, width: bounds.width - pad * 2, height: lineH)
+    line2.frame = CGRect(x: pad, y: pad + badgeH + 3 + lineH + 1, width: bounds.width - pad * 2, height: lineH)
   }
 }
