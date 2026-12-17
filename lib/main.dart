@@ -9,7 +9,7 @@ import 'ui/liquid.dart';
 import 'ui/liquid_shader.dart';
 
 /// 界面显示的版本（发版时与 pubspec.yaml 的 version 同步）
-const kAppVersion = '1.19.0';
+const kAppVersion = '1.20.0';
 
 final store = Store();
 

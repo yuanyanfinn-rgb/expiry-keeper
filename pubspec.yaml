@@ -1,7 +1,7 @@
 name: expiry_keeper
 description: 古茗效期 - 扫码记录物料效期，按到期时间分级提醒
 publish_to: 'none'
-version: 1.19.0+29
+version: 1.20.0+30
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

@@ -5,12 +5,74 @@ import 'models.dart';
 import 'scan.dart';
 import 'ui/liquid.dart';
 
-class MaterialsPage extends StatelessWidget {
+class MaterialsPage extends StatefulWidget {
   const MaterialsPage({super.key});
 
   @override
+  State<MaterialsPage> createState() => _MaterialsPageState();
+}
+
+class _MaterialsPageState extends State<MaterialsPage> {
+  /// 分类筛选：all / kitchen（后厨物料）/ front（前台物料）/ none（未分类）
+  String filter = 'all';
+
+  static const _filterOptions = [
+    MapEntry('all', '全部'),
+    MapEntry('kitchen', kMaterialCatKitchen),
+    MapEntry('front', kMaterialCatFront),
+    MapEntry('none', '未分类'),
+  ];
+
+  static String _catOf(MaterialItem m) => normalizeMaterialCategory(m.category);
+
+  String get _filterLabel {
+    switch (filter) {
+      case 'kitchen':
+        return kMaterialCatKitchen;
+      case 'front':
+        return kMaterialCatFront;
+      case 'none':
+        return '未分类';
+    }
+    return '全部';
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final list = store.materials.toList()..sort((a, b) => a.name.compareTo(b.name));
+    final all = store.materials.toList()..sort((a, b) => a.name.compareTo(b.name));
+    List<MaterialItem> shown;
+    switch (filter) {
+      case 'kitchen':
+        shown = all.where((m) => _catOf(m) == kMaterialCatKitchen).toList();
+        break;
+      case 'front':
+        shown = all.where((m) => _catOf(m) == kMaterialCatFront).toList();
+        break;
+      case 'none':
+        shown = all.where((m) => _catOf(m) == kMaterialCatNone).toList();
+        break;
+      default:
+        shown = all;
+    }
+
+    final listChildren = <Widget>[];
+    var idx = 0;
+    if (filter == 'all') {
+      // 全部分组展示：后厨物料 → 前台物料 → 未分类（空分组不显示）
+      for (final cat in const [kMaterialCatKitchen, kMaterialCatFront, kMaterialCatNone]) {
+        final group = all.where((m) => _catOf(m) == cat).toList();
+        if (group.isEmpty) continue;
+        listChildren.add(_groupHeader(materialCategoryLabel(cat), group.length));
+        for (final m in group) {
+          listChildren.add(_materialCard(context, m, idx++));
+        }
+      }
+    } else {
+      for (final m in shown) {
+        listChildren.add(_materialCard(context, m, idx++));
+      }
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('物料', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
@@ -22,50 +84,90 @@ class MaterialsPage extends StatelessWidget {
         ],
         actionsPadding: const EdgeInsets.only(right: 12),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 4, 14, 120),
+      body: Column(
         children: [
-          if (list.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 48),
-              child: Center(child: Text('还没有物料，点右上角 + 新增')),
-            ),
-          for (final m in list)
-            EnterTransition(
-              key: ValueKey('mat-${m.id}'),
-              index: list.indexOf(m),
-              child: Card(
-              elevation: 0,
-              color: Colors.white,
-              margin: const EdgeInsets.only(bottom: 8),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(13),
-                side: BorderSide(color: Colors.black.withValues(alpha: 0.06)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 2),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: LiquidSegmented(
+                options: _filterOptions,
+                value: filter,
+                onChanged: (v) => setState(() => filter = v),
               ),
-              child: ListTile(
-                title: Text(m.name, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500)),
-                subtitle: Text(
-                  [
-                    m.materialCode.isEmpty ? '未填物料码' : '物料码 ${m.materialCode}',
-                    if (m.location.isNotEmpty) m.location,
-                    '在库 ${store.records.where((r) => r.materialId == m.id && r.status == 'active').length}',
-                  ].join(' · '),
-                  style: const TextStyle(fontSize: 11.5),
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 120),
+              children: [
+                if (all.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 48),
+                    child: Center(child: Text('还没有物料，点右上角 + 新增')),
+                  )
+                else if (shown.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 48),
+                    child: Center(
+                      child: Text('「$_filterLabel」下还没有物料',
+                          style: const TextStyle(color: Colors.black45)),
+                    ),
+                  )
+                else
+                  ...listChildren,
+                const SizedBox(height: 8),
+                LiquidButton(
+                  label: '批量导入物料清单',
+                  icon: Icons.playlist_add,
+                  tone: LiquidTone.neutral,
+                  expand: false,
+                  onTap: () => _import(context),
                 ),
-                trailing: const Icon(Icons.chevron_right, size: 18),
-                onTap: () => _edit(context, m),
-              ),
+              ],
             ),
-            ),
-          const SizedBox(height: 8),
-          LiquidButton(
-            label: '批量导入物料清单',
-            icon: Icons.playlist_add,
-            tone: LiquidTone.neutral,
-            expand: false,
-            onTap: () => _import(context),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _groupHeader(String title, int n) => Padding(
+        padding: const EdgeInsets.only(top: 6, bottom: 6, left: 2),
+        child: Row(
+          children: [
+            Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            const SizedBox(width: 8),
+            Text('$n 个', style: const TextStyle(fontSize: 12, color: Colors.black45)),
+          ],
+        ),
+      );
+
+  Widget _materialCard(BuildContext context, MaterialItem m, int index) {
+    return EnterTransition(
+      key: ValueKey('mat-${m.id}'),
+      index: index,
+      child: Card(
+        elevation: 0,
+        color: Colors.white,
+        margin: const EdgeInsets.only(bottom: 8),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(13),
+          side: BorderSide(color: Colors.black.withValues(alpha: 0.06)),
+        ),
+        child: ListTile(
+          title: Text(m.name, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500)),
+          subtitle: Text(
+            [
+              m.materialCode.isEmpty ? '未填物料码' : '物料码 ${m.materialCode}',
+              if (m.location.isNotEmpty) m.location,
+              '在库 ${store.records.where((r) => r.materialId == m.id && r.status == 'active').length}',
+            ].join(' · '),
+            style: const TextStyle(fontSize: 11.5),
+          ),
+          trailing: const Icon(Icons.chevron_right, size: 18),
+          onTap: () => _edit(context, m),
+        ),
       ),
     );
   }
@@ -432,7 +534,7 @@ Future<bool> showMaterialEditor(
   final nameCtrl = TextEditingController(text: material?.name ?? '');
   final codeCtrl = TextEditingController(
       text: material?.materialCode ?? (presetCode ?? ''));
-  final catCtrl = TextEditingController(text: material?.category ?? '');
+  var category = normalizeMaterialCategory(material?.category);
   final locCtrl = TextEditingController(text: material?.location ?? '');
   var saved = false;
 
@@ -470,10 +572,17 @@ Future<bool> showMaterialEditor(
                   border: OutlineInputBorder()),
             ),
             const SizedBox(height: 12),
-            TextField(
-                controller: catCtrl,
-                decoration: const InputDecoration(
-                    labelText: '类别（可选）', border: OutlineInputBorder())),
+            DropdownButtonFormField<String>(
+              initialValue: category,
+              decoration: const InputDecoration(
+                  labelText: '分类', border: OutlineInputBorder()),
+              items: const [
+                DropdownMenuItem(value: kMaterialCatNone, child: Text('未分类')),
+                DropdownMenuItem(value: kMaterialCatKitchen, child: Text(kMaterialCatKitchen)),
+                DropdownMenuItem(value: kMaterialCatFront, child: Text(kMaterialCatFront)),
+              ],
+              onChanged: (v) => category = normalizeMaterialCategory(v),
+            ),
             const SizedBox(height: 12),
             TextField(
                 controller: locCtrl,
@@ -527,7 +636,7 @@ Future<bool> showMaterialEditor(
             }
             target.name = name;
             target.materialCode = codeCtrl.text.trim();
-            target.category = catCtrl.text.trim();
+            target.category = normalizeMaterialCategory(category);
             target.location = locCtrl.text.trim();
             await store.upsertMaterial(target);
             if (!ctx.mounted) return;

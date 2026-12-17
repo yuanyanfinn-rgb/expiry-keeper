@@ -5,6 +5,28 @@ library;
 import 'dart:convert';
 
 /// 物料档案：扫码时按「物料码」认物（标签二维码第 1 段，如 1704069127987780281）
+/// 物料分类：门店固定两类 + 未分类（空串）。
+/// 旧数据里自由填写的类别文字统一归到「未分类」。
+const String kMaterialCatKitchen = '后厨物料';
+const String kMaterialCatFront = '前台物料';
+const String kMaterialCatNone = '';
+
+/// 分类下拉/筛选的可选项（不含「全部」，未分类用 kMaterialCatNone）
+const List<String> kMaterialCategories = [kMaterialCatKitchen, kMaterialCatFront];
+
+/// 归整物料分类：只认「后厨物料」「前台物料」，其它（空/旧自定义文字）→ 未分类
+String normalizeMaterialCategory(String? v) {
+  final t = (v ?? '').trim();
+  if (t == kMaterialCatKitchen || t == kMaterialCatFront) return t;
+  return kMaterialCatNone;
+}
+
+/// 分类展示名：未分类（空串）→「未分类」
+String materialCategoryLabel(String? v) {
+  final c = normalizeMaterialCategory(v);
+  return c.isEmpty ? '未分类' : c;
+}
+
 class MaterialItem {
   String id;
   String name;
@@ -39,7 +61,7 @@ class MaterialItem {
   factory MaterialItem.fromJson(Map<String, dynamic> j) => MaterialItem(
         id: (j['id'] ?? '').toString(),
         name: safeName(j['name']),
-        category: (j['category'] ?? '').toString(),
+        category: normalizeMaterialCategory((j['category'] ?? '').toString()),
         materialCode: (j['materialCode'] ?? '').toString(),
         templateNo: (j['templateNo'] ?? '').toString(),
         location: (j['location'] ?? '').toString(),
