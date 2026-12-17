@@ -44,7 +44,7 @@ final class GlassPlatformView: NSObject, FlutterPlatformView {
     container.isUserInteractionEnabled = false
     container.clipsToBounds = false
 
-    if #available(iOS 26.0, *) {
+    if #available(iOS 26.0, *), (args["style"] as? String) != "invisible" {
       let m = GlassMaterialModel(args: args)
       let h = UIHostingController(rootView: GlassMaterialView(model: m))
       h.view.backgroundColor = .clear

@@ -195,7 +195,8 @@ Future<bool?> _showCenterDialog(
           constraints: const BoxConstraints(maxWidth: 430),
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-            child: body(ctx, setSt),
+            // iOS 26+ 原生玻璃：整块内容提层，避免纯 Flutter 内容被合成层压到背景下面
+            child: IosGlassLiftLayer(background: Colors.white, child: body(ctx, setSt)),
           ),
         ),
       ),

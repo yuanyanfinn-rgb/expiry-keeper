@@ -381,6 +381,7 @@ class _LiquidButtonState extends State<LiquidButton> {
       compact: widget.compact,
       radius: widget.radius,
       pressed: _down,
+      iosNative: true,
       padding: widget.compact
           ? const EdgeInsets.symmetric(horizontal: 14, vertical: 9)
           : const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
@@ -539,6 +540,8 @@ class _LiquidChipState extends State<LiquidChip> {
         compact: true,
         radius: 20,
         pressed: _down,
+        iosNative: true,
+
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
         child: Text(widget.label),
       ),
@@ -741,6 +744,7 @@ class _GlassFilledState extends State<GlassFilled> {
       compact: widget.compact,
       radius: widget.radius,
       pressed: _down,
+      iosNative: true,
       padding: widget.compact
           ? const EdgeInsets.symmetric(horizontal: 15, vertical: 9)
           : const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
@@ -793,6 +797,7 @@ class _GlassTextState extends State<GlassText> {
       radius: widget.radius,
       pressed: _down,
       shadow: false,
+      iosNative: true,
       padding: widget.compact
           ? const EdgeInsets.symmetric(horizontal: 14, vertical: 8)
           : const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
@@ -990,11 +995,14 @@ bool get iosNativeGlassActive => _iosNativeGlass;
 /// iOS 26+ 官方液态玻璃材质平台视图（SwiftUI `glassEffect`）：
 /// 只负责材质本身，不接收触摸；参数变化时通过每视图通道增量更新（避免重建平台视图）。
 class _IosGlassMaterial extends StatefulWidget {
-  const _IosGlassMaterial({required this.tint, required this.radius});
+  const _IosGlassMaterial({required this.tint, required this.radius, this.invisible = false});
 
   /// ARGB 染色；null = 不加 tint 的标准玻璃（regular）
   final int? tint;
   final double radius;
+
+  /// 只做合成层占位，不渲染任何材质
+  final bool invisible;
 
   @override
   State<_IosGlassMaterial> createState() => _IosGlassMaterialState();
@@ -1004,7 +1012,7 @@ class _IosGlassMaterialState extends State<_IosGlassMaterial> {
   MethodChannel? _channel;
 
   Map<String, Object?> get _params => <String, Object?>{
-        'style': 'regular',
+        'style': widget.invisible ? 'invisible' : 'regular',
         'tint': widget.tint,
         'radius': widget.radius,
       };
@@ -1031,6 +1039,36 @@ class _IosGlassMaterialState extends State<_IosGlassMaterial> {
       // 材质不拦截触摸：所有手势（点击/按压缩放）仍由 Flutter 侧处理
       hitTestBehavior: PlatformViewHitTestBehavior.transparent,
       gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+    );
+  }
+}
+
+/// iOS 26+ 原生玻璃场景下，Flutter 平台视图混合合成会按平台视图切层；
+/// 与平台视图同级的纯 Flutter 内容（弹窗里的标签/输入框等）可能被切到背景层下面而「隐身」。
+/// 用一个透明的原生占位视图把整块内容“提层”到正确的合成层上。
+class IosGlassLiftLayer extends StatelessWidget {
+  const IosGlassLiftLayer({super.key, required this.child, this.background});
+
+  final Widget child;
+
+  /// 遮住合成层透上来的下层内容（弹窗白底等）；null = 不铺底色
+  final Color? background;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_iosNativeGlass) return child;
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            child: _IosGlassMaterial(tint: null, radius: 0, invisible: true),
+          ),
+        ),
+        if (background != null)
+          Positioned.fill(child: IgnorePointer(child: ColoredBox(color: background!))),
+        child,
+      ],
     );
   }
 }
