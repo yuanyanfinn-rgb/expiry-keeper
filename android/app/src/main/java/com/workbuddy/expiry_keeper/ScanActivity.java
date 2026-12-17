@@ -3,14 +3,14 @@ package com.workbuddy.expiry_keeper;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.hardware.Camera;
 import android.os.Bundle;
 import android.os.SystemClock;
-import android.os.Handler;
-import android.os.HandlerThread;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -28,8 +28,10 @@ import com.google.zxing.BinaryBitmap;
 import com.google.zxing.DecodeHintType;
 import com.google.zxing.PlanarYUVLuminanceSource;
 import com.google.zxing.Result;
+import com.google.zxing.ResultPoint;
 import com.google.zxing.common.GlobalHistogramBinarizer;
 import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.multi.qrcode.QRCodeMultiReader;
 import com.google.zxing.qrcode.QRCodeReader;
 
 import org.json.JSONArray;
@@ -37,10 +39,13 @@ import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Calendar;
+import java.util.Collections;
 import java.util.Date;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -48,9 +53,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 连续扫码页：扫到即入账，实时显示是否过期，相机不停。
- * Camera 取 NV21 帧 → zxing 纯 Java 解码（不依赖 Google Play 服务）。
- * 点「完成」把所有条目一次性回传给 Flutter。
+ * 连续扫码页（多码同框版）：
+ * - 整帧多二维码同时识别（zxing QRCodeMultiReader，一个镜头扫遍整排），扫到即入账；
+ * - 每个识别到的二维码**下方实时标注信息**：彩色状态角标（已过期 X / 今日到期 / 剩 X）+ 物料名 + 到期时间；
+ * - 同标签 3 秒冷却、本次重复不计数；点「完成」把所有条目一次性回传 Flutter。
  */
 public class ScanActivity extends Activity implements SurfaceHolder.Callback, Camera.PreviewCallback {
 
@@ -58,67 +64,44 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
     private static final int MIN_WANTED = 1280;
     private static final int MAX_WANTED = 1920;
     private static final long DUP_MS = 3000;
+    /** 码离开画面后标注保留时长（防抖动闪烁） */
+    private static final long LABEL_TTL_MS = 1500;
 
     private static final int C_EXPIRED = 0xFFCF3726;
     private static final int C_URGENT = 0xFFD97706;
     private static final int C_SOON = 0xFF2563C9;
     private static final int C_OK = 0xFF1F8A4C;
+    private static final int C_GRAY = 0xFF6B7280;
 
     private SurfaceView surface;
     private Camera camera;
-    private HandlerThread worker;
-    private Handler workerHandler;
-    private Handler uiHandler;
+    private android.os.HandlerThread worker;
+    private android.os.Handler workerHandler;
+    private android.os.Handler uiHandler;
     private volatile boolean decoding = false;
     private volatile boolean released = false;
     private int frameCount = 0;
-    private int frameIndex = 0;
     /** 上一次自动对焦时间：连续 miss 超过 ~1.6s 自动重新对焦一次（小码容易失焦） */
     private long lastAutoFocusAt = 0;
     private byte[][] previewBuffers;
     private int previewWidth = 0, previewHeight = 0;
 
-    /**
-     * 裁切档位（按短边比例的中心正方形窗口）。
-     * 取景框 = 屏幕宽 66%（约 713px @1080 屏），居中；屏宽 ↔ 帧短边 1:1（预览 1080 短边）。
-     * 上限 0.62（≈670px < 713px）→ 整个裁切窗都在框内，框外的二维码不会进来。
-     * 往下覆盖到 0.10（≈108px）→ 小码（成像 100~200px）也能被放大识别。
-     */
-    private static final double[] CROP_RATIOS = {0.62, 0.42, 0.30, 0.21, 0.15, 0.10};
-
-    /** 整帧快速扫描全部 miss 后，兜底重试（TRY_HARDER + GlobalHistogram）的档位：小码主战场 */
-    private static final double[] HARD_RATIOS = {0.21, 0.30};
-
-    /** 单帧快速扫描时间预算（ms）：宁可丢余下档位让下一帧轮转起点，也不拖慢预览 */
-    private static final long FRAME_BUDGET_MS = 26;
-
-    /** 小于该边长就放大到 UPSCALE_TO（zxing 需要二维码 ≥约 100px；实测码要占窗口 ≥50% 才稳） */
-    private static final int UPSCALE_MIN = 640;
-    private static final int UPSCALE_TO = 700;
-
-    /** 复用的放大缓冲 + x 映射表（只在 worker 线程访问） */
-    private byte[] upscaleBuf = new byte[0];
-    private int[] xLut = new int[0];
-
-    private static final Map<DecodeHintType, Object> HINTS_FAST;
+    private static final Map<DecodeHintType, Object> HINTS_MULTI;
     private static final Map<DecodeHintType, Object> HINTS_HARD;
     static {
-        Map<DecodeHintType, Object> f = new EnumMap<DecodeHintType, Object>(DecodeHintType.class);
-        f.put(DecodeHintType.POSSIBLE_FORMATS, java.util.Collections.singletonList(BarcodeFormat.QR_CODE));
-        HINTS_FAST = java.util.Collections.unmodifiableMap(f);
+        Map<DecodeHintType, Object> f = new EnumMap<>(DecodeHintType.class);
+        f.put(DecodeHintType.POSSIBLE_FORMATS, Collections.singletonList(BarcodeFormat.QR_CODE));
+        HINTS_MULTI = Collections.unmodifiableMap(f);
 
-        Map<DecodeHintType, Object> h = new EnumMap<DecodeHintType, Object>(DecodeHintType.class);
-        h.put(DecodeHintType.POSSIBLE_FORMATS, java.util.Collections.singletonList(BarcodeFormat.QR_CODE));
+        Map<DecodeHintType, Object> h = new EnumMap<>(DecodeHintType.class);
+        h.put(DecodeHintType.POSSIBLE_FORMATS, Collections.singletonList(BarcodeFormat.QR_CODE));
         h.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
-        HINTS_HARD = java.util.Collections.unmodifiableMap(h);
+        HINTS_HARD = Collections.unmodifiableMap(h);
     }
 
     private TextView counterView;
-    private View cardBox;
-    private TextView cardTitle;
-    private TextView cardTime;
-    private TextView cardState;
     private LinearLayout recentBox;
+    private LabelOverlay overlay;
 
     /** 物料码（二维码第 1 段）→ 物料名。模板号(第 5 段)不参与认物。 */
     private final Map<String, String> matByCode = new HashMap<>();
@@ -129,9 +112,33 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
 
     private final List<JSONObject> items = new ArrayList<>();
     private final List<String> recentLines = new ArrayList<>();
-    private String lastRaw = "";
-    private long lastRawAt = 0;
+    /** 同一 raw 的 3 秒冷却（多码同框：按码各自冷却） */
+    private final Map<String, Long> rawSeenAt = new HashMap<>();
     private int dupCount = 0;
+
+    /** 所有可见码的标注（worker 线程写、UI 线程画） */
+    private final Map<String, Label> labels = Collections.synchronizedMap(new LinkedHashMap<String, Label>());
+
+    /** 一帧解码命中：码内容 + 定位点（缓冲坐标） */
+    private static final class RawHit {
+        final String text;
+        final ResultPoint[] pts;
+        RawHit(String text, ResultPoint[] pts) { this.text = text; this.pts = pts; }
+    }
+
+    /** 单个二维码的标注卡（状态角标 + 物料名 + 到期时间） */
+    private static final class Label {
+        final String raw;
+        float x, y;          // 卡片左上角（屏幕坐标，已平滑）
+        float tx, ty;        // 目标位置
+        boolean positioned;
+        String badge = "";
+        int color = C_OK;
+        String l1 = "";
+        String l2 = "";
+        long lastSeen;
+        Label(String raw) { this.raw = raw; }
+    }
 
     private static final Pattern CODE_RE = Pattern.compile(
             "^\\s*(\\d{6,26})\\s*\\*\\s*(\\d{1,3})\\s*\\*\\s*(\\d{2,4}-\\d{1,2}-\\d{1,2}[ T]\\d{1,2}:\\d{2})\\s*\\*\\s*(\\d{1,4})\\s*\\*\\s*(\\d{1,6})\\s*$");
@@ -147,11 +154,11 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         }
 
         readConfig(getIntent());
-        uiHandler = new Handler(getMainLooper());
+        uiHandler = new android.os.Handler(getMainLooper());
 
-        worker = new HandlerThread("scan-decode");
+        worker = new android.os.HandlerThread("scan-decode");
         worker.start();
-        workerHandler = new Handler(worker.getLooper());
+        workerHandler = new android.os.Handler(worker.getLooper());
 
         setContentView(buildUi());
         surface.getHolder().addCallback(this);
@@ -185,6 +192,10 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         return (int) (getResources().getDisplayMetrics().density * v);
     }
 
+    private float sp(float v) {
+        return v * getResources().getDisplayMetrics().scaledDensity;
+    }
+
     private View buildUi() {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -203,16 +214,10 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         root.addView(surface, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        int box = (int) (getResources().getDisplayMetrics().widthPixels * 0.66);
-        View frame = new View(this);
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(Color.TRANSPARENT);
-        gd.setCornerRadius(dp(16));
-        gd.setStroke(dp(2), 0xCCFFFFFF);
-        frame.setBackground(gd);
-        FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(box, box);
-        fp.gravity = Gravity.CENTER;
-        root.addView(frame, fp);
+        // 码下标注层（每个识别到的二维码下方一张信息卡）
+        overlay = new LabelOverlay(this);
+        root.addView(overlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
@@ -246,23 +251,13 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         tlp.gravity = Gravity.TOP;
         root.addView(top, tlp);
 
-        cardBox = buildCard();
-        cardBox.setVisibility(View.GONE);
-        FrameLayout.LayoutParams cbp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cbp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
-        cbp.topMargin = (getResources().getDisplayMetrics().heightPixels / 2) + (box / 2) - dp(40);
-        cbp.leftMargin = dp(18);
-        cbp.rightMargin = dp(18);
-        root.addView(cardBox, cbp);
-
         LinearLayout bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.VERTICAL);
         bottom.setBackgroundColor(0x99000000);
         bottom.setPadding(dp(16), dp(10), dp(16), dp(20));
 
         TextView hint = new TextView(this);
-        hint.setText("对准标签可连续扫；扫到自动记录并提示是否过期\n小码/远处识别慢：点一下屏幕对焦，或把码放进框内");
+        hint.setText("对准标签可连续扫；同框多个码会全部识别，并在每个码下方标注信息\n小码/远处识别慢：点一下屏幕对焦，或靠近一点");
         hint.setTextColor(0xCCFFFFFF);
         hint.setTextSize(11.5f);
         bottom.addView(hint);
@@ -279,62 +274,6 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
 
         return root;
     }
-
-    private View buildCard() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(16), dp(12), dp(16), dp(13));
-        card.setElevation(dp(8));
-
-        cardTitle = new TextView(this);
-        cardTitle.setTextSize(17);
-        cardTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        cardTitle.setTextColor(0xFF14181F);
-        card.addView(cardTitle);
-
-        cardTime = new TextView(this);
-        cardTime.setTextSize(12.5f);
-        cardTime.setTextColor(0xFF6B7280);
-        cardTime.setPadding(0, dp(3), 0, 0);
-        card.addView(cardTime);
-
-        cardState = new TextView(this);
-        cardState.setTextSize(13);
-        cardState.setTypeface(Typeface.DEFAULT_BOLD);
-        cardState.setPadding(0, dp(4), 0, 0);
-        card.addView(cardState);
-
-        return card;
-    }
-
-    private void showCard(String name, String timeText, String stateText, int color) {
-        cardTitle.setText(name);
-        cardTime.setText(timeText);
-        cardState.setText(stateText);
-        cardState.setTextColor(color);
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(0xF2FFFFFF);
-        gd.setCornerRadius(dp(16));
-        gd.setStroke(dp(3), color);
-        cardBox.setBackground(gd);
-        cardBox.setVisibility(View.VISIBLE);
-        cardBox.setAlpha(1f);
-        uiHandler.removeCallbacks(hideCard);
-        uiHandler.postDelayed(hideCard, 2800);
-    }
-
-    private final Runnable hideCard = new Runnable() {
-        @Override
-        public void run() {
-            if (cardBox == null) return;
-            cardBox.animate().alpha(0f).setDuration(200).withEndAction(new Runnable() {
-                @Override
-                public void run() {
-                    cardBox.setVisibility(View.GONE);
-                }
-            }).start();
-        }
-    };
 
     private void bumpCounter() {
         counterView.setText("已扫 " + items.size() + " 件" + (dupCount > 0 ? "（重复 " + dupCount + "）" : ""));
@@ -367,6 +306,184 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             setResult(RESULT_CANCELED);
         }
         finish();
+    }
+
+    // ---------------------------------------------------------------- 码下标注
+
+    /** 在每个识别到的二维码下方画信息卡的覆盖层 */
+    private final class LabelOverlay extends View {
+        private final Paint cardPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint badgeBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint badgeTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint l1Paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint l2Paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+
+        LabelOverlay(android.content.Context c) {
+            super(c);
+            cardPaint.setColor(0xF2FFFFFF);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeWidth(1.5f * getResources().getDisplayMetrics().density);
+            badgeTextPaint.setColor(Color.WHITE);
+            badgeTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
+            badgeTextPaint.setTextSize(sp(11));
+            l1Paint.setColor(0xFF14181F);
+            l1Paint.setTypeface(Typeface.DEFAULT_BOLD);
+            l1Paint.setTextSize(sp(12));
+            l2Paint.setColor(0xFF6B7280);
+            l2Paint.setTextSize(sp(11));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            List<Label> snap;
+            synchronized (labels) {
+                snap = new ArrayList<>(labels.values());
+            }
+            for (Label lb : snap) {
+                drawLabel(canvas, lb);
+            }
+        }
+
+        private void drawLabel(Canvas canvas, Label lb) {
+            // 位置平滑跟随
+            if (!lb.positioned) {
+                lb.x = lb.tx;
+                lb.y = lb.ty;
+                lb.positioned = true;
+            }
+            lb.x += (lb.tx - lb.x) * 0.35f;
+            lb.y += (lb.ty - lb.y) * 0.35f;
+
+            float pad = dp(10);
+            float badgeH = dp(19);
+            float lineH = sp(15);
+            float badgeW = badgeTextPaint.measureText(lb.badge) + dp(14);
+            float w1 = l1Paint.measureText(lb.l1);
+            float w2 = l2Paint.measureText(lb.l2);
+            float cardW = Math.max(badgeW, Math.max(w1, w2)) + pad * 2;
+            float cardH = pad + badgeH + dp(4) + lineH + dp(1) + lineH + pad;
+
+            float left = lb.x, top = lb.y;
+            rect.set(left, top, left + cardW, top + cardH);
+            canvas.drawRoundRect(rect, dp(10), dp(10), cardPaint);
+            strokePaint.setColor(lb.color);
+            canvas.drawRoundRect(rect, dp(10), dp(10), strokePaint);
+
+            // 状态角标（左上胶囊）
+            rect.set(left + pad, top + pad, left + pad + badgeW, top + pad + badgeH);
+            badgeBgPaint.setColor(lb.color);
+            canvas.drawRoundRect(rect, dp(9), dp(9), badgeBgPaint);
+            canvas.drawText(lb.badge, left + pad + dp(7), top + pad + badgeH - dp(5), badgeTextPaint);
+
+            float ty = top + pad + badgeH + dp(4) + lineH - dp(3);
+            canvas.drawText(lb.l1, left + pad, ty, l1Paint);
+            canvas.drawText(lb.l2, left + pad, ty + lineH + dp(1), l2Paint);
+        }
+    }
+
+    /** 取定位点外接框，映射到屏幕后把标注卡放到码下方（居中、防出界） */
+    private void placeLabel(Label lb, ResultPoint[] pts) {
+        if (pts == null || pts.length == 0 || previewWidth <= 0 || previewHeight <= 0) return;
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        for (ResultPoint p : pts) {
+            if (p == null) continue;
+            float[] xy = mapToScreen(p.getX(), p.getY());
+            minX = Math.min(minX, xy[0]); maxX = Math.max(maxX, xy[0]);
+            minY = Math.min(minY, xy[1]); maxY = Math.max(maxY, xy[1]);
+        }
+        if (minX > maxX) return;
+        float w = overlay.getWidth(), h = overlay.getHeight();
+        if (w <= 0 || h <= 0) return;
+        float cardW = dp(120), cardH = dp(76); // 估算值，绘制时按实际内容画
+        float cx = (minX + maxX) / 2f;
+        float top = maxY + dp(6);
+        float left = cx - cardW / 2f;
+        if (left < dp(6)) left = dp(6);
+        if (left + cardW > w - dp(6)) left = w - cardW - dp(6);
+        if (top + cardH > h - dp(96)) top = minY - cardH - dp(6); // 下方放不下 → 放码上方
+        if (top < dp(56)) top = dp(56);
+        lb.tx = left;
+        lb.ty = top;
+    }
+
+    /** 缓冲坐标 → 屏幕坐标（setDisplayOrientation(90)，预览拉伸铺满 SurfaceView） */
+    private float[] mapToScreen(float bx, float by) {
+        int bw = previewWidth, bh = previewHeight;
+        float sx = (bh - 1 - by) / bh * overlay.getWidth();
+        float sy = bx / bw * overlay.getHeight();
+        return new float[]{sx, sy};
+    }
+
+    /** 更新一帧里所有可见码的标注内容与位置；清理离场超过 LABEL_TTL_MS 的标注 */
+    private void updateLabels(List<RawHit> hits) {
+        long now = System.currentTimeMillis();
+        synchronized (labels) {
+            for (RawHit hit : hits) {
+                Label lb = labels.get(hit.text);
+                if (lb == null) {
+                    lb = new Label(hit.text);
+                    labels.put(hit.text, lb);
+                }
+                fillLabel(lb, hit.text, now);
+                placeLabel(lb, hit.pts);
+                lb.lastSeen = now;
+            }
+            Iterator<Map.Entry<String, Label>> it = labels.entrySet().iterator();
+            while (it.hasNext()) {
+                if (now - it.next().getValue().lastSeen > LABEL_TTL_MS) it.remove();
+            }
+        }
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (overlay != null) overlay.invalidate();
+            }
+        });
+    }
+
+    /** 按二维码内容生成角标/物料名/到期时间（不能解析的也给一条「非效期标签」标注） */
+    private void fillLabel(Label lb, String raw, long now) {
+        String[] p = parseCode(raw);
+        if (p == null) {
+            lb.badge = "非效期标签";
+            lb.color = C_GRAY;
+            lb.l1 = "没有识别出标准结构";
+            lb.l2 = "已忽略，不计数";
+            return;
+        }
+        String codeId = p[0];
+        long exp = Long.parseLong(p[1]);
+        String name = (matByCode.containsKey(codeId) && !matByCode.get(codeId).isEmpty())
+                ? matByCode.get(codeId) : ("未建档物料 " + codeId);
+        long rest = exp - now;
+        if (rest <= 0) {
+            lb.badge = "已过期 " + humanize(-rest);
+            lb.color = C_EXPIRED;
+        } else if (rest <= warn1 * 3600000L) {
+            boolean today = isSameDay(exp, now);
+            lb.badge = today ? "今日到期" : ("剩 " + humanize(rest));
+            lb.color = C_URGENT;
+        } else if (rest <= warn2 * 3600000L) {
+            lb.badge = "剩 " + humanize(rest);
+            lb.color = C_SOON;
+        } else {
+            lb.badge = "剩 " + humanize(rest);
+            lb.color = C_OK;
+        }
+        lb.l1 = name;
+        lb.l2 = "到期 " + fmtTime(exp);
+    }
+
+    private static boolean isSameDay(long a, long b) {
+        Calendar ca = Calendar.getInstance();
+        ca.setTimeInMillis(a);
+        Calendar cb = Calendar.getInstance();
+        cb.setTimeInMillis(b);
+        return ca.get(Calendar.YEAR) == cb.get(Calendar.YEAR)
+                && ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR);
     }
 
     // ---------------------------------------------------------------- Camera
@@ -487,7 +604,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         workerHandler.post(new DecodingJob(data, cam));
     }
 
-    // ---------------------------------------------------------------- Decode
+    // ---------------------------------------------------------------- Decode（整帧多码）
 
     private class DecodingJob implements Runnable {
         private final byte[] data;
@@ -504,16 +621,20 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
 
         @Override
         public void run() {
-            String text = null;
+            List<RawHit> hits = null;
             try {
-                text = decode(data, width, height);
+                hits = decodeMulti(data, width, height);
             } catch (Throwable t) {
                 Log.e(TAG, "decode error", t);
             }
-            if (text != null && !released) {
-                handleHit(text);
+            if (hits != null && !hits.isEmpty() && !released) {
+                updateLabels(hits);
+                for (RawHit hit : hits) {
+                    handleHit(hit.text);
+                }
             } else if (!released) {
-                // 长时间没识别到 → 自动重新对焦一次（小码/近距离常因失焦而慢）
+                // 没识别到也刷新一次（清理离场标注）；长时间 miss → 自动重新对焦
+                if (!labels.isEmpty()) updateLabels(Collections.<RawHit>emptyList());
                 long now = SystemClock.uptimeMillis();
                 if (now - lastAutoFocusAt > 1600) {
                     lastAutoFocusAt = now;
@@ -540,25 +661,49 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
                 uiHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        appendRecent("还没识别到：让码填进中间框；小码可点屏幕对焦", C_URGENT);
+                        appendRecent("还没识别到：把标签放进取景范围；小码可点屏幕对焦", C_URGENT);
                     }
                 });
             }
         }
     }
 
+    /**
+     * 整帧多二维码识别：QRCodeMultiReader 一次找出同框所有码；
+     * 全 miss 时用单码 + GlobalHistogram 兜底。
+     */
+    private List<RawHit> decodeMulti(byte[] data, int w, int h) {
+        List<RawHit> out = new ArrayList<>();
+        PlanarYUVLuminanceSource src = new PlanarYUVLuminanceSource(data, w, h, 0, 0, w, h, false);
+        try {
+            Result[] rs = new QRCodeMultiReader().decodeMultiple(new BinaryBitmap(new HybridBinarizer(src)), HINTS_MULTI);
+            if (rs != null) {
+                for (Result r : rs) {
+                    if (r != null && r.getText() != null) out.add(new RawHit(r.getText(), r.getResultPoints()));
+                }
+            }
+        } catch (Throwable ignored) { }
+        if (out.isEmpty()) {
+            try {
+                Result r = new QRCodeReader().decode(new BinaryBitmap(new GlobalHistogramBinarizer(src)), HINTS_HARD);
+                if (r != null && r.getText() != null) out.add(new RawHit(r.getText(), r.getResultPoints()));
+            } catch (Throwable ignored) { }
+        }
+        return out;
+    }
+
+    /** 入账逻辑：同 raw 3 秒冷却；整串重复不计数 */
     private void handleHit(final String raw) {
         long now = System.currentTimeMillis();
-        if (raw.equals(lastRaw) && now - lastRawAt < DUP_MS) return;
-        lastRaw = raw;
-        lastRawAt = now;
+        Long prev = rawSeenAt.get(raw);
+        if (prev != null && now - prev < DUP_MS) return;
+        rawSeenAt.put(raw, now);
 
         final String[] parsed = parseCode(raw);
         if (parsed == null) {
             uiHandler.post(new Runnable() {
                 @Override
                 public void run() {
-                    showCard("不是效期标签", "没有识别出标准结构", "已忽略，请扫物料标签的二维码", C_URGENT);
                     appendRecent("✗ 非效期标签，已忽略", C_URGENT);
                 }
             });
@@ -601,7 +746,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
                 @Override
                 public void run() {
                     bumpCounter();
-                    showCard(name, "效期 " + fmtTime(exp), "这个标签本次已扫过，重复不计", C_URGENT);
+                    appendRecent("✗ " + name + " · 这个标签本次已扫过，重复不计", C_URGENT);
                 }
             });
             return;
@@ -625,7 +770,6 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             @Override
             public void run() {
                 bumpCounter();
-                showCard(nm, "效期 " + fmtTime(exp), st, c);
                 appendRecent("✓ " + nm + " · " + st, c);
                 try {
                     android.media.ToneGenerator tg = new android.media.ToneGenerator(
@@ -674,99 +818,6 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         } catch (Exception e) {
             return null;
         }
-    }
-
-    /**
-     * 每帧扫多个尺度（不再一帧一档轮转），命中立即返回：
-     *  1) 快速扫描：按 CROP_RATIOS 从 frameIndex 轮转起点依次解，全部在框内；
-     *     受 FRAME_BUDGET_MS 预算限制，超时中断，下一帧起点顺延 → 所有档位都能被均匀尝试、不饿死小码档。
-     *  2) 兜底重试：快扫全 miss 且预算尚可时，对 HARD_RATIOS（小码主战场）跑 TRY_HARDER + GlobalHistogram。
-     * 不旋转：zxing 对方向鲁棒（基准实测 0/90/180/270 全中），直接喂原始横向帧。
-     */
-    private String decode(byte[] data, int width, int height) {
-        final long t0 = SystemClock.uptimeMillis();
-        final int w = width, h = height;
-        final int n = CROP_RATIOS.length;
-        final int start = (frameIndex++) % n;
-
-        for (int k = 0; k < n; k++) {
-            if (SystemClock.uptimeMillis() - t0 >= FRAME_BUDGET_MS) break;
-            String r = decodeScale(data, w, h, CROP_RATIOS[(start + k) % n], HINTS_FAST, false);
-            if (r != null) return r;
-        }
-
-        for (double ratio : HARD_RATIOS) {
-            if (SystemClock.uptimeMillis() - t0 >= FRAME_BUDGET_MS + 14) break;
-            String r = decodeScale(data, w, h, ratio, HINTS_HARD, true);
-            if (r != null) return r;
-        }
-        return null;
-    }
-
-    /** 解一个中心正方形尺度：小窗口放大（插值到 UPSCALE_TO），大窗口直接裁原帧 */
-    private String decodeScale(byte[] data, int w, int h, double ratio,
-                               Map<DecodeHintType, Object> hints, boolean alsoGlobal) {
-        int side = (int) (Math.min(w, h) * ratio);
-        if (side < 32) return null;
-        int left = (w - side) / 2;
-        int top = (h - side) / 2;
-
-        try {
-            PlanarYUVLuminanceSource src;
-            if (side < UPSCALE_MIN) {
-                int out = UPSCALE_TO;
-                byte[] buf = upscale(data, w, h, left, top, side, side, out, out);
-                src = new PlanarYUVLuminanceSource(buf, out, out, 0, 0, out, out, false);
-            } else {
-                src = new PlanarYUVLuminanceSource(data, w, h, left, top, side, side, false);
-            }
-            return decodeWith(src, hints, alsoGlobal);
-        } catch (Throwable t) {
-            Log.w(TAG, "decodeScale failed: " + t.getMessage());
-            return null;
-        }
-    }
-
-    private String decodeWith(PlanarYUVLuminanceSource src, Map<DecodeHintType, Object> hints, boolean alsoGlobal) {
-        try {
-            Result r = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(src)), hints);
-            if (r != null && r.getText() != null) return r.getText();
-        } catch (Throwable ignored) { }
-        if (alsoGlobal) {
-            try {
-                Result r = new QRCodeReader().decode(new BinaryBitmap(new GlobalHistogramBinarizer(src)), hints);
-                if (r != null && r.getText() != null) return r.getText();
-            } catch (Throwable ignored) { }
-        }
-        return null;
-    }
-
-    /**
-     * 最近邻放大：复用 byte[] 缓冲与 x 映射表（避免每帧每档分配 ~490KB 和逐像素除法）。
-     * 只填前 outW*outH 字节；调用方同步用完即弃，安全。
-     */
-    private byte[] upscale(byte[] src, int srcW, int srcH, int left, int top,
-                           int cw, int ch, int outW, int outH) {
-        int need = outW * outH;
-        if (upscaleBuf.length < need) upscaleBuf = new byte[need];
-        if (xLut.length != outW) xLut = new int[outW];
-        for (int x = 0; x < outW; x++) {
-            int sx = left + (int) ((long) x * cw / outW);
-            if (sx >= srcW) sx = srcW - 1;
-            xLut[x] = sx;
-        }
-        final byte[] out = upscaleBuf;
-        final int[] xm = xLut;
-        for (int y = 0; y < outH; y++) {
-            int sy = top + (int) ((long) y * ch / outH);
-            if (sy >= srcH) sy = srcH - 1;
-            int rowBase = sy * srcW;
-            int outBase = y * outW;
-            for (int x = 0; x < outW; x++) {
-                out[outBase + x] = src[rowBase + xm[x]];
-            }
-        }
-        return out;
     }
 
     /** 点屏幕触发一次中心对焦（连续对焦模式下临时切单次 AUTO，完成后恢复） */

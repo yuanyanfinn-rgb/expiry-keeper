@@ -3,9 +3,10 @@ import AudioToolbox
 import Flutter
 import UIKit
 
-/// iOS 连续扫码页（AVFoundation 二维码识别）：
-/// 与 Android ScanActivity 对齐 —— 扫到即记录、实时提示是否过期、重复标签不计；
-/// 点「完 成」把全部条目以 JSON 回传 Flutter（{"items":[{raw,code,tpl,exp,qty,name}]}）。
+/// iOS 连续扫码页（AVFoundation 二维码识别，多码同框版）：
+/// - 同框多个二维码一帧全部识别（一个镜头扫遍整排），扫到即记录、重复标签不计；
+/// - 每个识别到的二维码**下方实时标注信息**：彩色状态角标（已过期 X / 今日到期 / 剩 X）+ 物料名 + 到期时间；
+/// - 点「完 成」把全部条目以 JSON 回传 Flutter（{"items":[{raw,code,tpl,exp,qty,name}]}）。
 final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
 
   private let configJson: String
@@ -41,30 +42,32 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
 
   private var items: [Hit] = []
   private var dupCount = 0
-  private var lastRaw = ""
-  private var lastRawAt: TimeInterval = 0
+  /// 同一 raw 的 3 秒冷却（多码同框：按码各自冷却）
+  private var rawSeenAt: [String: TimeInterval] = [:]
   private let dupWindow: TimeInterval = 3.0
+  /// 码离开画面后标注保留时长（防抖动闪烁）
+  private let labelTTL: TimeInterval = 1.5
   private var finished = false
 
   // UI
   private let topBar = UIView()
   private let counterLabel = UILabel()
   private let doneButton = UIButton(type: .system)
-  private let frameView = UIView()
-  private let card = UIView()
-  private let cardTitle = UILabel()
-  private let cardTime = UILabel()
-  private let cardState = UILabel()
+  private let labelContainer = UIView()
   private let bottomBar = UIView()
   private let hintLabel = UILabel()
   private let recentStack = UIStackView()
   private var recentLines: [(String, UIColor)] = []
-  private var hideCardItem: DispatchWorkItem?
+
+  /// 码下标注卡（按二维码内容索引）
+  private var labelViews: [String: CodeLabelView] = [:]
+  private var labelLastSeen: [String: TimeInterval] = [:]
 
   private static let cExpired = UIColor(red: 0xCF / 255.0, green: 0x37 / 255.0, blue: 0x26 / 255.0, alpha: 1)
   private static let cUrgent = UIColor(red: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x06 / 255.0, alpha: 1)
   private static let cSoon = UIColor(red: 0x25 / 255.0, green: 0x63 / 255.0, blue: 0xC9 / 255.0, alpha: 1)
   private static let cOk = UIColor(red: 0x1F / 255.0, green: 0x8A / 255.0, blue: 0x4C / 255.0, alpha: 1)
+  private static let cGray = UIColor(red: 0x6B / 255.0, green: 0x72 / 255.0, blue: 0x80 / 255.0, alpha: 1)
 
   private static let codeRegex = try! NSRegularExpression(
     pattern: "^\\s*(\\d{6,26})\\s*\\*\\s*(\\d{1,3})\\s*\\*\\s*(\\d{2,4}-\\d{1,2}-\\d{1,2}[ T]\\d{1,2}:\\d{2})\\s*\\*\\s*(\\d{1,4})\\s*\\*\\s*(\\d{1,6})\\s*$"
@@ -124,13 +127,7 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     topBar.frame = CGRect(x: 0, y: 0, width: w, height: safeTop + 52)
     counterLabel.frame = CGRect(x: 16, y: safeTop, width: w - 110, height: 52)
     doneButton.frame = CGRect(x: w - 92, y: safeTop, width: 76, height: 52)
-    let side = w * 0.66
-    frameView.frame = CGRect(x: (w - side) / 2, y: (h - side) / 2, width: side, height: side)
-    card.frame = CGRect(x: 18, y: frameView.frame.maxY + 12, width: w - 36, height: 88)
-    let cw = card.bounds.width
-    cardTitle.frame = CGRect(x: 16, y: 10, width: cw - 32, height: 24)
-    cardTime.frame = CGRect(x: 16, y: 34, width: cw - 32, height: 18)
-    cardState.frame = CGRect(x: 16, y: 54, width: cw - 32, height: 22)
+    labelContainer.frame = view.bounds
     let barH = 92 + safeBottom
     bottomBar.frame = CGRect(x: 0, y: h - barH, width: w, height: barH)
     hintLabel.frame = CGRect(x: 16, y: 10, width: w - 32, height: 34)
@@ -154,30 +151,14 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     doneButton.addTarget(self, action: #selector(handleDone), for: .touchUpInside)
     topBar.addSubview(doneButton)
 
-    frameView.backgroundColor = .clear
-    frameView.layer.borderColor = UIColor(white: 1, alpha: 0.8).cgColor
-    frameView.layer.borderWidth = 2
-    frameView.layer.cornerRadius = 16
-    view.addSubview(frameView)
-
-    card.backgroundColor = UIColor(white: 1, alpha: 0.95)
-    card.layer.cornerRadius = 16
-    card.layer.borderWidth = 3
-    card.layer.borderColor = UIColor.clear.cgColor
-    card.isHidden = true
-    view.addSubview(card)
-
-    cardTitle.font = .boldSystemFont(ofSize: 17)
-    cardTitle.textColor = UIColor(white: 0.1, alpha: 1)
-    cardTime.font = .systemFont(ofSize: 13)
-    cardTime.textColor = UIColor(white: 0.42, alpha: 1)
-    cardState.font = .systemFont(ofSize: 13, weight: .semibold)
-    for l in [cardTitle, cardTime, cardState] { card.addSubview(l) }
+    // 码下标注层（每个识别到的二维码下方一张信息卡）
+    labelContainer.isUserInteractionEnabled = false
+    view.addSubview(labelContainer)
 
     bottomBar.backgroundColor = UIColor(white: 0, alpha: 0.6)
     view.addSubview(bottomBar)
 
-    hintLabel.text = "对准标签可连续扫；扫到自动记录并提示是否过期\n小码/远处识别慢：点一下屏幕对焦，或把码放进框内"
+    hintLabel.text = "对准标签可连续扫；同框多个码会全部识别，并在每个码下方标注信息\n小码/远处识别慢：点一下屏幕对焦，或靠近一点"
     hintLabel.textColor = UIColor(white: 1, alpha: 0.8)
     hintLabel.font = .systemFont(ofSize: 11.5)
     hintLabel.numberOfLines = 2
@@ -271,27 +252,90 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     } catch { }
   }
 
-  // MARK: - Metadata
+  // MARK: - Metadata（同框多码：一帧里所有码全部处理）
 
   func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
     guard !finished else { return }
+    var seen = Set<String>()
     for obj in metadataObjects {
       guard let code = obj as? AVMetadataMachineReadableCodeObject,
             code.type == .qr,
             let raw = code.stringValue, !raw.isEmpty else { continue }
+      if seen.contains(raw) { continue }
+      seen.insert(raw)
+      // 屏幕坐标（预览层已做旋转/缩放映射）
+      var bounds: CGRect? = nil
+      if let preview = previewLayer, let transformed = preview.transformedMetadataObject(for: code) as? AVMetadataMachineReadableCodeObject {
+        bounds = transformed.bounds
+      }
+      updateLabel(raw: raw, bounds: bounds, now: Date().timeIntervalSince1970)
       handleHit(raw)
-      break
     }
+    // 清理离场超过 labelTTL 的标注
+    let now = Date().timeIntervalSince1970
+    for (raw, t) in labelLastSeen where now - t > labelTTL {
+      labelViews[raw]?.removeFromSuperview()
+      labelViews[raw] = nil
+      labelLastSeen[raw] = nil
+    }
+  }
+
+  /// 更新/创建某个二维码的下方标注卡
+  private func updateLabel(raw: String, bounds: CGRect?, now: TimeInterval) {
+    labelLastSeen[raw] = now
+    let v = labelViews[raw] ?? {
+      let nv = CodeLabelView()
+      labelContainer.addSubview(nv)
+      labelViews[raw] = nv
+      return nv
+    }()
+
+    // 标注内容
+    if let parsed = parseCode(raw) {
+      let exp = parsed.exp
+      let nowMs = Int64(now * 1000.0)
+      let rest = exp - nowMs
+      let badge: String
+      let color: UIColor
+      if rest <= 0 {
+        badge = "已过期 \(humanize(-rest))"
+        color = Self.cExpired
+      } else if Double(rest) <= warn1 * 3600000.0 {
+        badge = isSameDay(exp, nowMs) ? "今日到期" : "剩 \(humanize(rest))"
+        color = Self.cUrgent
+      } else if Double(rest) <= warn2 * 3600000.0 {
+        badge = "剩 \(humanize(rest))"
+        color = Self.cSoon
+      } else {
+        badge = "剩 \(humanize(rest))"
+        color = Self.cOk
+      }
+      let name = (matByCode[parsed.code]?.isEmpty == false) ? matByCode[parsed.code]! : "未建档物料 \(parsed.code)"
+      v.update(badge: badge, color: color, line1: name, line2: "到期 \(fmtTime(exp))")
+    } else {
+      v.update(badge: "非效期标签", color: Self.cGray, line1: "没有识别出标准结构", line2: "已忽略，不计数")
+    }
+
+    // 位置：贴在码的下方居中（放不下就放上方），防出界
+    guard let b = bounds, b.width > 0 else { return }
+    let size = v.sizeThatFits(CGSize(width: labelContainer.bounds.width - 24, height: 120))
+    let w = view.bounds.width
+    let h = view.bounds.height
+    var top = b.maxY + 6
+    var left = b.midX - size.width / 2
+    left = max(6, min(left, w - size.width - 6))
+    if top + size.height > h - 96 { top = b.minY - size.height - 6 } // 下方放不下 → 放码上方
+    top = max(56, min(top, h - size.height - 8))
+    v.frame = CGRect(x: left, y: top, width: size.width, height: size.height)
+    labelContainer.bringSubviewToFront(v)
   }
 
   private func handleHit(_ raw: String) {
     let now = Date().timeIntervalSince1970
-    if raw == lastRaw && now - lastRawAt < dupWindow { return }
-    lastRaw = raw
-    lastRawAt = now
+    if let prev = rawSeenAt[raw], now - prev < dupWindow { return }
+    rawSeenAt[raw] = now
 
     guard let parsed = parseCode(raw) else {
-      showCard(title: "不是效期标签", time: "没有识别出标准结构", state: "已忽略，请扫物料标签的二维码", color: Self.cUrgent)
       appendRecent("✗ 非效期标签，已忽略", color: Self.cUrgent)
       return
     }
@@ -322,13 +366,12 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     if items.contains(where: { $0.raw == raw }) {
       dupCount += 1
       bumpCounter()
-      showCard(title: name, time: "效期 \(fmtTime(exp))", state: "这个标签本次已扫过，重复不计", color: Self.cUrgent)
+      appendRecent("✗ \(name) · 这个标签本次已扫过，重复不计", color: Self.cUrgent)
       return
     }
 
     items.append(Hit(raw: raw, code: codeId, tpl: tpl, exp: exp, qty: qty, name: name))
     bumpCounter()
-    showCard(title: name, time: "效期 \(fmtTime(exp))", state: state, color: color)
     appendRecent("✓ \(name) · \(state)", color: color)
 
     let fb = UINotificationFeedbackGenerator()
@@ -386,31 +429,17 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     return f.string(from: Date(timeIntervalSince1970: Double(ts) / 1000.0))
   }
 
+  private func isSameDay(_ a: Int64, _ b: Int64) -> Bool {
+    let ca = Calendar.current
+    let da = Date(timeIntervalSince1970: Double(a) / 1000.0)
+    let db = Date(timeIntervalSince1970: Double(b) / 1000.0)
+    return ca.isDate(da, inSameDayAs: db)
+  }
+
   // MARK: - Feedback UI
 
   private func bumpCounter() {
     counterLabel.text = "已扫 \(items.count) 件" + (dupCount > 0 ? "（重复 \(dupCount)）" : "")
-  }
-
-  private func showCard(title: String, time: String, state: String, color: UIColor) {
-    hideCardItem?.cancel()
-    cardTitle.text = title
-    cardTime.text = time
-    cardState.text = state
-    cardState.textColor = color
-    card.layer.borderColor = color.cgColor
-    card.isHidden = false
-    card.alpha = 1
-    view.bringSubviewToFront(card)
-    let work = DispatchWorkItem { [weak self] in
-      UIView.animate(withDuration: 0.2, animations: {
-        self?.card.alpha = 0
-      }, completion: { _ in
-        self?.card.isHidden = true
-      })
-    }
-    hideCardItem = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 2.8, execute: work)
   }
 
   private func appendRecent(_ line: String, color: UIColor) {
@@ -439,7 +468,6 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
   private func finish(message: String? = nil) {
     guard !finished else { return }
     finished = true
-    hideCardItem?.cancel()
     sessionQueue.async { [weak self] in
       if self?.session.isRunning == true { self?.session.stopRunning() }
     }
@@ -465,5 +493,72 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     } else {
       cb(out)
     }
+  }
+}
+
+/// 码下标注卡：白色圆角卡 + 左上彩色状态角标 + 物料名 + 到期时间
+private final class CodeLabelView: UIView {
+  private let badgeBg = UIView()
+  private let badgeLabel = UILabel()
+  private let line1 = UILabel()
+  private let line2 = UILabel()
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    backgroundColor = UIColor(white: 1, alpha: 0.95)
+    layer.cornerRadius = 10
+    layer.borderWidth = 1.5
+    layer.borderColor = UIColor.clear.cgColor
+
+    badgeBg.layer.cornerRadius = 9
+    badgeLabel.textColor = .white
+    badgeLabel.font = .boldSystemFont(ofSize: 11)
+    addSubview(badgeBg)
+    badgeBg.addSubview(badgeLabel)
+
+    line1.textColor = UIColor(white: 0.08, alpha: 1)
+    line1.font = .boldSystemFont(ofSize: 12)
+    addSubview(line1)
+
+    line2.textColor = UIColor(white: 0.42, alpha: 1)
+    line2.font = .systemFont(ofSize: 11)
+    addSubview(line2)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func update(badge: String, color: UIColor, line1 t1: String, line2 t2: String) {
+    badgeLabel.text = badge
+    badgeBg.backgroundColor = color
+    layer.borderColor = color.cgColor
+    line1.text = t1
+    line2.text = t2
+    setNeedsLayout()
+  }
+
+  override func sizeThatFits(_ size: CGSize) -> CGSize {
+    let badgeSize = badgeLabel.sizeThatFits(CGSize(width: size.width, height: 20))
+    let w1 = line1.sizeThatFits(size)
+    let w2 = line2.sizeThatFits(size)
+    let pad: CGFloat = 10
+    let badgeH: CGFloat = 19
+    let lineH: CGFloat = 15
+    let w = max(badgeSize.width + 14, max(w1.width, w2.width)) + pad * 2
+    let h = pad + badgeH + 4 + lineH + 1 + lineH + pad
+    return CGSize(width: ceil(w), height: ceil(h))
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let pad: CGFloat = 10
+    let badgeH: CGFloat = 19
+    let lineH: CGFloat = 15
+    let badgeW = badgeLabel.sizeThatFits(CGSize(width: bounds.width, height: 20)).width + 14
+    badgeBg.frame = CGRect(x: pad, y: pad, width: badgeW, height: badgeH)
+    badgeLabel.frame = badgeBg.bounds.insetBy(dx: 7, dy: 2)
+    line1.frame = CGRect(x: pad, y: pad + badgeH + 4, width: bounds.width - pad * 2, height: lineH)
+    line2.frame = CGRect(x: pad, y: pad + badgeH + 4 + lineH + 1, width: bounds.width - pad * 2, height: lineH)
   }
 }
