@@ -14,7 +14,12 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let messenger = engineBridge.applicationRegistrar.messenger()
     // 原生通道：扫码 / 提醒 / 通知点击进入处理界面
-    ExpiryChannels.shared.register(messenger: engineBridge.applicationRegistrar.messenger())
+    ExpiryChannels.shared.register(messenger: messenger)
+    // iOS 26+ 官方 Liquid Glass 材质平台视图（expiry/glass）
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ExpiryGlass") {
+      registrar.register(GlassViewFactory(messenger: messenger), withId: GlassViewFactory.viewType)
+    }
   }
 }

@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 
 import 'liquid_shader.dart';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 
 /// 液态玻璃（Liquid Glass）风格的共用组件与动效
 /// - LiquidGlass / LiquidButton / LiquidIconButton / LiquidFab / LiquidChip
@@ -42,6 +46,7 @@ class LiquidGlass extends StatelessWidget {
     this.pressed = false,
     this.shadow = true,
     this.blur = 16,
+    this.iosNative = false,
   });
 
   final Widget child;
@@ -56,6 +61,11 @@ class LiquidGlass extends StatelessWidget {
   /// 背景模糊强度（Apple Liquid Glass：底下的内容要透进来、被柔化提亮）
   final double blur;
 
+  /// iOS 26+ 是否使用苹果官方 Liquid Glass（原生 SwiftUI glassEffect 平台视图）。
+  /// 目前只给常驻外框（底部导航胶囊、中间扫码 FAB）开启；页面内的玻璃控件保持自绘，
+  /// 避免 Flutter 平台视图混合合成与 FadeStack/弹窗叠层互相干扰。
+  final bool iosNative;
+
   @override
   Widget build(BuildContext context) {
     final base = color ?? liquidToneColor(tone);
@@ -69,6 +79,47 @@ class LiquidGlass extends StatelessWidget {
     final fillBottom = isNeutral
         ? Colors.white.withValues(alpha: 0.12)
         : Color.lerp(base, Colors.black, 0.14)!.withValues(alpha: 0.46);
+
+    // iOS 26+：改用苹果官方 Liquid Glass（SwiftUI glassEffect 原生材质），
+    // 内容仍由 Flutter 子树画在材质上方；Android / iOS 26 以下保持自绘玻璃不变。
+    if (_iosNativeGlass && iosNative) {
+      final tintArgb = isNeutral ? null : base.toARGB32();
+      return _GlassIntrinsicBox(
+        child: AnimatedScale(
+          scale: pressed ? 0.955 : 1.0,
+          duration: const Duration(milliseconds: 110),
+          curve: Curves.easeOut,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Positioned.fill(
+                child: _IosGlassMaterial(tint: tintArgb, radius: radius),
+              ),
+              Padding(
+                padding: padding,
+                child: DefaultTextStyle(
+                  style: TextStyle(
+                    color: fg,
+                    fontWeight: FontWeight.w600,
+                    fontSize: compact ? 13 : 15,
+                    letterSpacing: 0.2,
+                    decoration: TextDecoration.none,
+                    // 有色玻璃上的白字加一点投影保证可读（中性玻璃深字不需要）
+                    shadows: isNeutral
+                        ? null
+                        : const [Shadow(color: Color(0x66000000), blurRadius: 6, offset: Offset(0, 1))],
+                  ),
+                  child: IconTheme(
+                    data: IconThemeData(color: fg, size: compact ? 16 : 18),
+                    child: child,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     return _GlassIntrinsicBox(child: LayoutBuilder(builder: (context, constraints) {
       // 用组件实际尺寸推算「圆角 / 短边」比例（GLSL 折射用）
@@ -390,6 +441,7 @@ class _LiquidIconButtonState extends State<LiquidIconButton> {
         radius: widget.size / 2,
         pressed: _down,
         padding: EdgeInsets.zero,
+        iosNative: true,
         child: SizedBox(
           width: widget.size,
           height: widget.size,
@@ -439,6 +491,7 @@ class _LiquidFabState extends State<LiquidFab> {
         radius: 30,
         pressed: _down,
         padding: EdgeInsets.zero,
+        iosNative: true,
         child: SizedBox(
           width: 58,
           height: 58,
@@ -532,6 +585,24 @@ class FadeStack extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // iOS 26+ 原生液态玻璃启用时（场景里有平台视图）：混合合成下 AnimatedOpacity 隐藏的页面
+    // 仍会透出来（叠层/残影），改用 Offstage 只画当前页；State 仍保留。
+    if (iosNativeGlassActive) {
+      return Stack(
+        children: [
+          for (var i = 0; i < children.length; i++)
+            Positioned.fill(
+              child: Offstage(
+                offstage: i != index,
+                child: TickerMode(
+                  enabled: i == index,
+                  child: IgnorePointer(ignoring: i != index, child: children[i]),
+                ),
+              ),
+            ),
+        ],
+      );
+    }
     return Stack(
       children: [
         for (var i = 0; i < children.length; i++)
@@ -775,6 +846,7 @@ class _LiquidTabState extends State<LiquidTab> {
         radius: 20,
         compact: true,
         pressed: _down,
+        iosNative: true,
         padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -835,6 +907,7 @@ class LiquidIconGroup extends StatelessWidget {
       compact: true,
       radius: size / 2,
       padding: EdgeInsets.zero,
+      iosNative: true,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -891,6 +964,74 @@ class _GroupIconButtonState extends State<_GroupIconButton> {
       w = Tooltip(message: widget.item.tooltip!, child: w);
     }
     return w;
+  }
+}
+
+/// iOS 26+ 使用苹果官方 Liquid Glass（SwiftUI `glassEffect` 原生材质）；
+/// Android 与 iOS 26 以下继续使用本文件自绘玻璃（GLSL 折射 + 模糊）。
+bool? _iosNativeGlassCache;
+
+bool get _iosNativeGlass {
+  if (!Platform.isIOS) return false;
+  final cached = _iosNativeGlassCache;
+  if (cached != null) return cached;
+  // operatingSystemVersion 形如 "Version 27.3 (Build 24C64)"
+  final m = RegExp(r'Version (\d+)').firstMatch(Platform.operatingSystemVersion);
+  final major = int.tryParse(m?.group(1) ?? '');
+  final ok = major != null && major >= 26;
+  _iosNativeGlassCache = ok;
+  return ok;
+}
+
+/// 当前是否启用了 iOS 26+ 官方液态玻璃（原生平台视图）。
+/// 平台视图与 Flutter 混合合成时，透明度叠层不可靠，FadeStack 需要改用 Offstage 切页。
+bool get iosNativeGlassActive => _iosNativeGlass;
+
+/// iOS 26+ 官方液态玻璃材质平台视图（SwiftUI `glassEffect`）：
+/// 只负责材质本身，不接收触摸；参数变化时通过每视图通道增量更新（避免重建平台视图）。
+class _IosGlassMaterial extends StatefulWidget {
+  const _IosGlassMaterial({required this.tint, required this.radius});
+
+  /// ARGB 染色；null = 不加 tint 的标准玻璃（regular）
+  final int? tint;
+  final double radius;
+
+  @override
+  State<_IosGlassMaterial> createState() => _IosGlassMaterialState();
+}
+
+class _IosGlassMaterialState extends State<_IosGlassMaterial> {
+  MethodChannel? _channel;
+
+  Map<String, Object?> get _params => <String, Object?>{
+        'style': 'regular',
+        'tint': widget.tint,
+        'radius': widget.radius,
+      };
+
+  void _onPlatformViewCreated(int id) {
+    _channel = MethodChannel('expiry/glass_$id');
+  }
+
+  @override
+  void didUpdateWidget(covariant _IosGlassMaterial oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tint != widget.tint || oldWidget.radius != widget.radius) {
+      _channel?.invokeMethod<void>('update', _params);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return UiKitView(
+      viewType: 'expiry/glass',
+      creationParams: _params,
+      creationParamsCodec: const StandardMessageCodec(),
+      onPlatformViewCreated: _onPlatformViewCreated,
+      // 材质不拦截触摸：所有手势（点击/按压缩放）仍由 Flutter 侧处理
+      hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+      gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+    );
   }
 }
 

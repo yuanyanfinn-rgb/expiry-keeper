@@ -188,6 +188,10 @@ Windows 文件句柄被占用。关掉再开的 Android Studio / Gradle 守护�
 **Q：换了电脑 / 重装后数据没了？**
 数据在本机 SharedPreferences，不联网同步。换机需自行备份。
 
+**Q：iOS 26+ 的液态玻璃是怎么适配的？**
+iOS 26 及以上版本，应用外框的液态玻璃改用苹果官方 Liquid Glass（SwiftUI `glassEffect(_:in:)`，见 `ios/Runner/GlassPlatformView.swift` + `lib/ui/liquid.dart` 的 `_IosGlassMaterial` 平台视图）：底部导航 4 个胶囊、中间扫码 FAB、AppBar 右上工具条玻璃胶囊与单图标玻璃按钮使用系统材质（`Glass.regular` / 有色 tone 用 `Glass.tint`，连续圆角 squircle），自动继承系统外观与无障碍设置；iOS 26 以下与 Android 继续使用应用自绘的折射玻璃（GLSL + 模糊），Android 端不做任何改动。
+说明：Flutter 的 iOS 平台视图与 Flutter 内容采用混合合成，页面内/弹窗里的玻璃控件（分类胶囊、弹窗按钮等）若也换成原生平台视图会出现残影/内容被遮挡，因此这些控件保留自绘玻璃；同时原生玻璃启用时 `FadeStack` 改用 Offstage 切页以避免隐藏页残影。
+
 **Q：iOS 支持哪些功能？**
 iOS 与 Android 共用全部 Dart 功能：连续扫码（真机 AVFoundation，模拟器无摄像头会提示改用真机/手动录入）、四档分级、手动录入/处理/台帐/历史/导出 CSV、过期前 2 分钟本地通知（点击通知直达处理页）；打烊时刻发本地通知，iOS 本地通知不能在后台执行代码，打开 App 时按与 Android 相同的边界规则自动归档打烊清理（历史物料可查）。iOS 通知权限在首次启动时请求。
 
