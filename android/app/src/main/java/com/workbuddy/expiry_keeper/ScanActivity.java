@@ -137,6 +137,8 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         String l1 = "";
         String l2 = "";
         float cardW, cardH;    // 实测卡尺寸（首帧为 0 时用估算值）
+        float boxL, boxT, boxR, boxB; // 码外框（屏幕坐标）
+        boolean hasBox;
         long lastSeen;
         Label(String raw) { this.raw = raw; }
     }
@@ -319,6 +321,8 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         private final Paint badgeTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint l1Paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint l2Paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint boxStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint boxFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
 
         LabelOverlay(android.content.Context c) {
@@ -334,6 +338,10 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             l1Paint.setTextSize(sp(10.5f));
             l2Paint.setColor(0xFF6B7280);
             l2Paint.setTextSize(sp(9.5f));
+            boxStrokePaint.setStyle(Paint.Style.STROKE);
+            boxStrokePaint.setStrokeWidth(2.5f * getResources().getDisplayMetrics().density);
+            boxStrokePaint.setStrokeJoin(Paint.Join.ROUND);
+            boxFillPaint.setStyle(Paint.Style.FILL);
         }
 
         @Override
@@ -343,9 +351,23 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             synchronized (labels) {
                 snap = new ArrayList<>(labels.values());
             }
+            // 先画码外框，再画信息卡（卡浮在框上层）
+            for (Label lb : snap) {
+                drawCodeBox(canvas, lb);
+            }
             for (Label lb : snap) {
                 drawLabel(canvas, lb);
             }
+        }
+
+        /** 给识别到的二维码描一圈彩色方框（跟随效期状态着色） */
+        private void drawCodeBox(Canvas canvas, Label lb) {
+            if (!lb.hasBox) return;
+            rect.set(lb.boxL, lb.boxT, lb.boxR, lb.boxB);
+            boxFillPaint.setColor((lb.color & 0x00FFFFFF) | 0x26000000); // 半透明填充
+            canvas.drawRoundRect(rect, dp(8), dp(8), boxFillPaint);
+            boxStrokePaint.setColor(lb.color);
+            canvas.drawRoundRect(rect, dp(8), dp(8), boxStrokePaint);
         }
 
         private void drawLabel(Canvas canvas, Label lb) {
@@ -400,6 +422,13 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         if (minX > maxX) return;
         float w = overlay.getWidth(), h = overlay.getHeight();
         if (w <= 0 || h <= 0) return;
+        // 记录码的外框（定位点外接框略外扩，包住整个二维码）
+        float boxPad = Math.max(maxX - minX, maxY - minY) * 0.12f;
+        lb.boxL = minX - boxPad;
+        lb.boxT = minY - boxPad;
+        lb.boxR = maxX + boxPad;
+        lb.boxB = maxY + boxPad;
+        lb.hasBox = true;
         float cardW = lb.cardW > 0 ? lb.cardW : dp(110); // 首帧未实测时的估算
         float cardH = lb.cardH > 0 ? lb.cardH : dp(60);
         float cx = (minX + maxX) / 2f;

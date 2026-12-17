@@ -62,6 +62,7 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
   /// 码下标注卡（按二维码内容索引）
   private var labelViews: [String: CodeLabelView] = [:]
   private var labelLastSeen: [String: TimeInterval] = [:]
+  private var boxViews: [String: UIView] = [:]
 
   private static let cExpired = UIColor(red: 0xCF / 255.0, green: 0x37 / 255.0, blue: 0x26 / 255.0, alpha: 1)
   private static let cUrgent = UIColor(red: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x06 / 255.0, alpha: 1)
@@ -276,6 +277,8 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     for (raw, t) in labelLastSeen where now - t > labelTTL {
       labelViews[raw]?.removeFromSuperview()
       labelViews[raw] = nil
+      boxViews[raw]?.removeFromSuperview()
+      boxViews[raw] = nil
       labelLastSeen[raw] = nil
     }
     // 同框多卡两两避让，防止标注互相叠压
@@ -331,12 +334,12 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     }()
 
     // 标注内容
+    let color: UIColor
     if let parsed = parseCode(raw) {
       let exp = parsed.exp
       let nowMs = Int64(now * 1000.0)
       let rest = exp - nowMs
       let badge: String
-      let color: UIColor
       if rest <= 0 {
         badge = "已过期 \(humanize(-rest))"
         color = Self.cExpired
@@ -353,7 +356,25 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
       let name = (matByCode[parsed.code]?.isEmpty == false) ? matByCode[parsed.code]! : "未建档物料 \(parsed.code)"
       v.update(badge: badge, color: color, line1: name, line2: "到期 \(fmtTime(exp))")
     } else {
+      color = Self.cGray
       v.update(badge: "非效期标签", color: Self.cGray, line1: "没有识别出标准结构", line2: "已忽略，不计数")
+    }
+
+    // 码外框：沿识别到的二维码画彩色描边方框（跟随效期状态着色）
+    if let b = bounds, b.width > 0 {
+      let boxV = boxViews[raw] ?? {
+        let nv = UIView()
+        nv.layer.borderWidth = 2.5
+        nv.layer.cornerRadius = 8
+        labelContainer.addSubview(nv)
+        labelContainer.sendSubviewToBack(nv)
+        boxViews[raw] = nv
+        return nv
+      }()
+      boxV.layer.borderColor = color.cgColor
+      boxV.layer.backgroundColor = color.withAlphaComponent(0.15).cgColor
+      let pad = max(b.width, b.height) * 0.12
+      boxV.frame = b.insetBy(dx: -pad, dy: -pad)
     }
 
     // 位置：贴在码的下方居中（放不下就放上方），防出界
