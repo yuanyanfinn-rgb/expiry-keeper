@@ -414,7 +414,7 @@ class _LogPageState extends State<LogPage> {
             LiquidIconGroupItem(
               icon: Icons.history_rounded,
               tooltip: '历史物料',
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryPage())),
+              onTap: () => Navigator.push(context, appPageRoute(const HistoryPage())),
             ),
             LiquidIconGroupItem(
               icon: Icons.ios_share_rounded,

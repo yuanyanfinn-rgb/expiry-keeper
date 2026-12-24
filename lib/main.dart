@@ -11,7 +11,7 @@ import 'ui/liquid_shader.dart';
 import 'ui/tokens.dart';
 
 /// 界面显示的版本（发版时与 pubspec.yaml 的 version 同步）
-const kAppVersion = '1.29.0';
+const kAppVersion = '1.29.1';
 
 final store = Store();
 
@@ -311,7 +311,7 @@ class HomePage extends StatelessWidget {
                 child: _alertCard(context, expired, urgent, soon, active)),
             const SizedBox(height: 12),
           ],
-          _statsGrid(context, expired, urgent, soon, ok),
+          EnterTransition(index: 1, child: _statsGrid(context, expired, urgent, soon, ok)),
           const SizedBox(height: 14),
           if (active.isEmpty)
             AppEmptyState(
@@ -413,9 +413,7 @@ class HomePage extends StatelessWidget {
       label: '${bucketLabel(b)} $n 件',
       child: Pressable(
         onTap: () {
-          Navigator.of(context).push(MaterialPageRoute(
-            builder: (_) => BucketDetailPage(bucket: b),
-          ));
+          Navigator.of(context).push(appPageRoute(BucketDetailPage(bucket: b)));
         },
         scale: 0.97,
         child: Container(

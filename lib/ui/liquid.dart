@@ -72,14 +72,16 @@ class LiquidGlass extends StatelessWidget {
     final isNeutral = tone == LiquidTone.neutral && color == null;
     final br = BorderRadius.circular(radius);
     final dark = Theme.of(context).brightness == Brightness.dark;
+    // 深色下高光/镜面整体减弱：否则多层白色高光叠加会把中性玻璃抬成亮银色，白字压上去反而看不清
+    final spec = dark ? 0.20 : 1.0;
     // 中性玻璃：浅色下深字、深色下浅字；有色玻璃白字（底色提浓到 92%+ 以保证 ≥4.5:1 对比）
     final fg = isNeutral ? (dark ? const Color(0xFFF3F4F6) : const Color(0xFF1B2430)) : Colors.white;
 
     final fillTop = isNeutral
-        ? Colors.white.withValues(alpha: dark ? 0.14 : 0.28)
+        ? Colors.white.withValues(alpha: dark ? 0.10 : 0.28)
         : Color.lerp(base, Colors.white, 0.08)!.withValues(alpha: 0.94);
     final fillBottom = isNeutral
-        ? Colors.white.withValues(alpha: dark ? 0.06 : 0.12)
+        ? Colors.white.withValues(alpha: dark ? 0.05 : 0.12)
         : Color.lerp(base, Colors.black, 0.12)!.withValues(alpha: 0.92);
 
     // 系统开启「提高对比度」：玻璃退化为不透明实底 + 清晰描边（HIG：Increase Contrast 要有更强的填充与边界）
@@ -206,7 +208,7 @@ class LiquidGlass extends StatelessWidget {
                       center: const Alignment(-0.55, -0.95),
                       radius: 1.9,
                       colors: [
-                        Colors.white.withValues(alpha: isNeutral ? 0.66 : 0.44),
+                        Colors.white.withValues(alpha: (isNeutral ? 0.66 : 0.44) * spec),
                         Colors.white.withValues(alpha: 0),
                       ],
                       stops: const [0, 0.62],
@@ -228,7 +230,7 @@ class LiquidGlass extends StatelessWidget {
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
-                        Colors.white.withValues(alpha: isNeutral ? 0.74 : 0.46),
+                        Colors.white.withValues(alpha: (isNeutral ? 0.74 : 0.46) * spec),
                         Colors.white.withValues(alpha: 0),
                       ],
                     ),
@@ -249,7 +251,7 @@ class LiquidGlass extends StatelessWidget {
                       begin: Alignment.bottomCenter,
                       end: Alignment.topCenter,
                       colors: [
-                        Colors.white.withValues(alpha: isNeutral ? 0.30 : 0.22),
+                        Colors.white.withValues(alpha: (isNeutral ? 0.30 : 0.22) * spec),
                         Colors.white.withValues(alpha: 0),
                       ],
                     ),
@@ -261,7 +263,7 @@ class LiquidGlass extends StatelessWidget {
             Positioned.fill(
               child: IgnorePointer(
                 child: CustomPaint(
-                  painter: _RimPainter(radius: radius, soft: !isNeutral),
+                  painter: _RimPainter(radius: radius, soft: !isNeutral, dim: dark),
                 ),
               ),
             ),
@@ -299,15 +301,17 @@ class LiquidGlass extends StatelessWidget {
           borderRadius: br,
           boxShadow: shadow
               ? [
-                  // 投影要小：大了会被玻璃的 blur 采样成“云斑/脏块”
+                  // 投影要小：大了会被玻璃的 blur 采样成“云斑/脏块”；深色下不要彩色光晕
                   BoxShadow(
-                    color: base.withValues(alpha: isNeutral ? 0.09 : 0.20),
+                    color: dark
+                        ? Colors.black.withValues(alpha: 0.42)
+                        : base.withValues(alpha: isNeutral ? 0.09 : 0.20),
                     blurRadius: 12,
                     offset: const Offset(0, 5),
                     spreadRadius: -6,
                   ),
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.04),
+                    color: Colors.black.withValues(alpha: dark ? 0.25 : 0.04),
                     blurRadius: 2,
                     offset: const Offset(0, 1),
                   ),
@@ -335,10 +339,13 @@ ui.ColorFilter _saturation(double s) {
 
 /// 折射亮环：环形扫掠渐变描边（左上亮弧、右下弱反光）
 class _RimPainter extends CustomPainter {
-  _RimPainter({required this.radius, this.soft = false});
+  _RimPainter({required this.radius, this.soft = false, this.dim = false});
 
   final double radius;
   final bool soft;
+
+  /// 深色模式：亮环减弱，避免中性玻璃边缘泛白
+  final bool dim;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -347,6 +354,7 @@ class _RimPainter extends CustomPainter {
       rect.deflate(0.8),
       Radius.circular(radius),
     );
+    final k = dim ? 0.28 : 1.0;
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5
@@ -354,11 +362,11 @@ class _RimPainter extends CustomPainter {
         startAngle: -2.5,
         endAngle: 3.8,
         colors: [
-          Colors.white.withValues(alpha: soft ? 0.85 : 0.95),
-          Colors.white.withValues(alpha: 0.10),
-          Colors.white.withValues(alpha: 0.40),
-          Colors.white.withValues(alpha: 0.06),
-          Colors.white.withValues(alpha: soft ? 0.85 : 0.95),
+          Colors.white.withValues(alpha: (soft ? 0.85 : 0.95) * k),
+          Colors.white.withValues(alpha: 0.10 * k),
+          Colors.white.withValues(alpha: 0.40 * k),
+          Colors.white.withValues(alpha: 0.06 * k),
+          Colors.white.withValues(alpha: (soft ? 0.85 : 0.95) * k),
         ],
         stops: const [0, 0.30, 0.50, 0.72, 1],
       ).createShader(rect);
@@ -367,7 +375,7 @@ class _RimPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RimPainter old) =>
-      old.radius != radius || old.soft != soft;
+      old.radius != radius || old.soft != soft || old.dim != dim;
 }
 
 /// 液态玻璃主按钮（press 弹性缩放 + 高光）
@@ -490,7 +498,7 @@ class _LiquidIconButtonState extends State<LiquidIconButton> {
               widget.icon,
               size: widget.iconSize,
               color: widget.iconColor ??
-                  (widget.tone == LiquidTone.neutral ? kLiquidIconColor : Colors.white),
+                  (widget.tone == LiquidTone.neutral ? glassIconColor(context) : Colors.white),
             ),
           ),
         ),
@@ -653,13 +661,16 @@ class FadeStack extends StatelessWidget {
           Positioned.fill(
             child: IgnorePointer(
               ignoring: i != index,
+              // 注意：不能在这里套 TickerMode——隐藏页的淡出动画需要 ticker 才能把 opacity 降到 0，
+              // 一旦 muted 会卡在半透明/残留，出现两页叠影
               child: AnimatedOpacity(
                 opacity: i == index ? 1 : 0,
-                duration: const Duration(milliseconds: 240),
+                duration: const Duration(milliseconds: 280),
                 curve: Curves.easeOutCubic,
                 child: AnimatedSlide(
-                  offset: i == index ? Offset.zero : const Offset(0.03, 0),
-                  duration: const Duration(milliseconds: 240),
+                  // 方向感：去右边的页从右侧滑入，去左边的页从左侧滑入；离场页沿同侧淡出
+                  offset: i == index ? Offset.zero : Offset(i > index ? 0.07 : -0.07, 0),
+                  duration: const Duration(milliseconds: 300),
                   curve: Curves.easeOutCubic,
                   child: children[i],
                 ),
@@ -935,6 +946,10 @@ class _LiquidTabState extends State<LiquidTab> {
 /// 玻璃图标按钮 / 工具条的图标主色（iOS 风格：白玻璃 + 蓝色 tint 图标）
 const Color kLiquidIconColor = Color(0xFF1A6DD6);
 
+/// 当前外观下中性玻璃上的图标色：浅色深蓝 / 深色提亮蓝（对深色玻璃 ≥5.2:1）
+Color glassIconColor(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark ? const Color(0xFF7AB0FF) : kLiquidIconColor;
+
 /// 工具条里的单个图标动作
 class LiquidIconGroupItem {
   const LiquidIconGroupItem({required this.icon, required this.onTap, this.tooltip});
@@ -959,6 +974,7 @@ class LiquidIconGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final iconColor = glassIconColor(context);
     return LiquidGlass(
       tone: LiquidTone.neutral,
       compact: true,
@@ -973,7 +989,7 @@ class LiquidIconGroup extends StatelessWidget {
               Container(
                 width: 1,
                 height: size * 0.42,
-                color: kLiquidIconColor.withValues(alpha: 0.16),
+                color: iconColor.withValues(alpha: 0.20),
               ),
             _GroupIconButton(item: items[i], size: size, iconSize: iconSize),
           ],
@@ -1012,7 +1028,7 @@ class _GroupIconButtonState extends State<_GroupIconButton> {
           width: widget.size,
           height: widget.size,
           child: Center(
-            child: Icon(widget.item.icon, size: widget.iconSize, color: kLiquidIconColor),
+            child: Icon(widget.item.icon, size: widget.iconSize, color: glassIconColor(context)),
           ),
         ),
       ),

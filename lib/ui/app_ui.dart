@@ -504,18 +504,21 @@ class AppEmptyState extends StatelessWidget {
 }
 
 /// 统一的居中弹窗外壳：圆角 26、自适应深浅、键盘避让、内容可滚。
+/// 入场：淡入 + 从 0.95 放大 + 轻微上移（easeOutCubic，300ms）；退场对称收回。
 /// iOS 26+ 原生玻璃下整块内容提层（避免纯 Flutter 内容被平台视图合成层压住）。
 Future<T?> showAppModal<T>(
   BuildContext context,
   Widget Function(BuildContext ctx, StateSetter setSt) body, {
   bool barrierDismissible = true,
-  T? popValue,
 }) {
-  return showDialog<T>(
+  final reduce = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+  return showGeneralDialog<T>(
     context: context,
     barrierDismissible: barrierDismissible,
+    barrierLabel: '关闭',
     barrierColor: AppColors.scrim,
-    builder: (ctx) => StatefulBuilder(
+    transitionDuration: reduce ? Duration.zero : const Duration(milliseconds: 300),
+    pageBuilder: (ctx, _, __) => StatefulBuilder(
       builder: (ctx, setSt) {
         final surface = AppColors.dialog(ctx);
         return Dialog(
@@ -536,6 +539,21 @@ Future<T?> showAppModal<T>(
         );
       },
     ),
+    transitionBuilder: (ctx, animation, secondary, child) {
+      if (reduce) return child;
+      final curved = CurvedAnimation(
+          parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+      return FadeTransition(
+        opacity: curved,
+        child: SlideTransition(
+          position: Tween<Offset>(begin: const Offset(0, 0.035), end: Offset.zero).animate(curved),
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.95, end: 1.0).animate(curved),
+            child: child,
+          ),
+        ),
+      );
+    },
   );
 }
 
@@ -564,14 +582,17 @@ Future<bool> showAppAlert(
   required String confirmText,
   bool destructive = false,
 }) async {
-  final res = await showDialog<bool>(
+  final reduce = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+  final res = await showGeneralDialog<bool>(
     context: context,
+    barrierLabel: '关闭',
     barrierColor: AppColors.scrim,
-    builder: (ctx) {
+    transitionDuration: reduce ? Duration.zero : const Duration(milliseconds: 280),
+    pageBuilder: (ctx, _, __) {
       final surface = AppColors.dialog(ctx);
       final confirmColor =
           destructive ? AppColors.status(ctx, AppStatus.expired) : AppColors.brand(ctx);
-      Widget btn(String label, Color color, VoidCallback onTap, {bool bold = false}) {
+      Widget btn(String label, Color color, VoidCallback onTap) {
         return Pressable(
           onTap: onTap,
           scale: 0.99,
@@ -580,7 +601,7 @@ Future<bool> showAppAlert(
             child: Center(
               child: Text(label,
                   style: TextStyle(
-                      fontSize: 17, fontWeight: bold ? FontWeight.w600 : FontWeight.w500, color: color)),
+                      fontSize: 17, fontWeight: FontWeight.w600, color: color)),
             ),
           ),
         );
@@ -622,15 +643,52 @@ Future<bool> showAppAlert(
                   ),
                 ),
                 Container(height: 0.7, color: AppColors.line(ctx)),
-                btn(confirmText, confirmColor, () => Navigator.pop(ctx, true), bold: true),
+                btn(confirmText, confirmColor, () => Navigator.pop(ctx, true)),
                 Container(height: 0.7, color: AppColors.line(ctx)),
-                btn(cancelText, AppColors.brand(ctx), () => Navigator.pop(ctx, false), bold: true),
+                btn(cancelText, AppColors.brand(ctx), () => Navigator.pop(ctx, false)),
               ],
             ),
           ),
         ),
       );
     },
+    transitionBuilder: (ctx, animation, secondary, child) {
+      if (reduce) return child;
+      final curved = CurvedAnimation(
+          parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+      return FadeTransition(
+        opacity: curved,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+          child: child,
+        ),
+      );
+    },
   );
   return res ?? false;
+}
+
+/// 二级页面推入转场：从右侧滑入 + 淡入（0.12 → 0），退场沿原路返回，320ms easeOutCubic
+Route<T> appPageRoute<T>(Widget page) {
+  return PageRouteBuilder<T>(
+    pageBuilder: (_, __, ___) => page,
+    transitionDuration: const Duration(milliseconds: 320),
+    reverseTransitionDuration: const Duration(milliseconds: 260),
+    transitionsBuilder: (ctx, animation, secondary, child) {
+      final reduce = MediaQuery.maybeOf(ctx)?.disableAnimations ?? false;
+      if (reduce) return child;
+      final curved = CurvedAnimation(
+          parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+      // 被新页面盖住时本页轻微缩小（层次感），盖回去时复原
+      final covered = Tween<double>(begin: 1.0, end: 0.96).animate(CurvedAnimation(
+          parent: secondary, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic));
+      return ScaleTransition(
+        scale: covered,
+        child: SlideTransition(
+          position: Tween<Offset>(begin: const Offset(0.12, 0), end: Offset.zero).animate(curved),
+          child: FadeTransition(opacity: curved, child: child),
+        ),
+      );
+    },
+  );
 }
