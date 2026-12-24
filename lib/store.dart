@@ -18,7 +18,7 @@ const MethodChannel _notifyChannel = MethodChannel('expiry/notify');
 const _kInitKey = 'expiry.initialized';
 const _kSeedRevKey = 'expiry.seed.rev';
 /// 内置物料清单版本：每次调整 seed_materials.dart 时 +1，触发老用户自动补全
-const kSeedRevision = 3;
+const kSeedRevision = 4;
 
 class Store extends ChangeNotifier {
   List<MaterialItem> materials = [];
@@ -345,21 +345,29 @@ class Store extends ChangeNotifier {
       .map((e) => MaterialItem(
             id: _uid(),
             name: (e['name'] ?? '').trim(),
+            category: normalizeMaterialCategory(e['cat']),
             materialCode: (e['code'] ?? '').trim(),
           ))
       .where((m) => m.name.isNotEmpty && m.materialCode.isNotEmpty)
       .toList();
 
   /// 把内置物料清单补进当前物料库（幂等，升级时自动补齐）：
-  /// - 已有【同物料码】→ 跳过
+  /// - 已有【同物料码】→ 跳过；若该物料尚未分类，则补上清单里的默认分类（不覆盖用户已选分类）
   /// - 已有【同名但没填码】→ 补上物料码（旧数据迁移）
   /// - 否则 → 新增
   void _mergeSeedMaterials() {
     for (final e in kSeedMaterials) {
       final name = (e['name'] ?? '').trim();
       final code = (e['code'] ?? '').trim();
+      final cat = normalizeMaterialCategory(e['cat']);
       if (name.isEmpty || code.isEmpty) continue;
-      if (materialByCode(code) != null) continue;
+      final existing = materialByCode(code);
+      if (existing != null) {
+        if (cat.isNotEmpty && existing.category.trim().isEmpty) {
+          existing.category = cat;
+        }
+        continue;
+      }
 
       MaterialItem? same;
       for (final m in materials) {
@@ -370,9 +378,10 @@ class Store extends ChangeNotifier {
       }
       if (same != null) {
         if (same.materialCode.trim().isEmpty) same.materialCode = code;
+        if (cat.isNotEmpty && same.category.trim().isEmpty) same.category = cat;
         continue;
       }
-      materials.add(MaterialItem(id: _uid(), name: name, materialCode: code));
+      materials.add(MaterialItem(id: _uid(), name: name, category: cat, materialCode: code));
     }
   }
 

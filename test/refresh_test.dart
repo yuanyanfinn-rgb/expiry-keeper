@@ -24,6 +24,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(app.store.materials.length, before + 1, reason: 'store 应已新增');
+    // 新增物料归入未分类，位于列表末尾，滚动到它确认界面已刷新
+    await tester.scrollUntilVisible(find.text('刷新测试物料'), 300,
+        scrollable: find.byType(Scrollable).last);
+    await tester.pumpAndSettle();
     expect(find.text('刷新测试物料'), findsWidgets, reason: '界面应立刻显示，不需要切页面');
   });
 
