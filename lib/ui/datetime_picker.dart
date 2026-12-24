@@ -8,7 +8,8 @@ import 'tokens.dart';
 const List<String> _weekShort = ['一', '二', '三', '四', '五', '六', '日'];
 const List<String> _weekLong = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
-String _dateLabel(DateTime d) => '${d.year}年${d.month}月${d.day}日 ${_weekLong[d.weekday - 1]}';
+String _dateLabel(DateTime d) =>
+    '${d.year}年${d.month}月${d.day}日 ${_weekLong[d.weekday - 1]}';
 String _two(int v) => v.toString().padLeft(2, '0');
 DateTime _onlyDate(DateTime d) => DateTime(d.year, d.month, d.day);
 
@@ -70,7 +71,8 @@ Future<TimeOfDay?> showAppTimePicker(
         const SizedBox(height: 18),
         AppPrimaryButton(
           label: '确定',
-          onPressed: () => Navigator.pop(ctx, TimeOfDay(hour: hour, minute: minute)),
+          onPressed: () =>
+              Navigator.pop(ctx, TimeOfDay(hour: hour, minute: minute)),
         ),
       ],
     );
@@ -104,8 +106,11 @@ Future<DateTime?> _showPicker(
         Padding(
           padding: const EdgeInsets.only(left: 2, bottom: 8),
           child: Text(
-            withTime ? '${_dateLabel(selected)} · ${_two(hour)}:${_two(minute)}' : _dateLabel(selected),
-            style: AppText.sub.copyWith(color: text2, fontWeight: FontWeight.w500),
+            withTime
+                ? '${_dateLabel(selected)} · ${_two(hour)}:${_two(minute)}'
+                : _dateLabel(selected),
+            style:
+                AppText.sub.copyWith(color: text2, fontWeight: FontWeight.w500),
           ),
         ),
         _Calendar(
@@ -120,7 +125,8 @@ Future<DateTime?> _showPicker(
           const SizedBox(height: 10),
           Padding(
             padding: const EdgeInsets.only(left: 2, bottom: 2),
-            child: Text('时间（24 小时制）', style: AppText.sub.copyWith(color: text2)),
+            child:
+                Text('时间（24 小时制）', style: AppText.sub.copyWith(color: text2)),
           ),
           _TimeWheels(
             hour: hour,
@@ -134,7 +140,8 @@ Future<DateTime?> _showPicker(
           label: '确定',
           onPressed: () {
             final out = withTime
-                ? DateTime(selected.year, selected.month, selected.day, hour, minute)
+                ? DateTime(
+                    selected.year, selected.month, selected.day, hour, minute)
                 : selected;
             Navigator.pop(ctx, out);
           },
@@ -162,28 +169,35 @@ class _Calendar extends StatelessWidget {
   final ValueChanged<DateTime> onPick;
 
   bool _disabled(DateTime d) =>
-      (firstDate != null && d.isBefore(firstDate!)) || (lastDate != null && d.isAfter(lastDate!));
+      (firstDate != null && d.isBefore(firstDate!)) ||
+      (lastDate != null && d.isAfter(lastDate!));
 
   @override
   Widget build(BuildContext context) {
     final brand = AppColors.brand(context);
     final today = _onlyDate(DateTime.now());
     final firstOfMonth = DateTime(month.year, month.month, 1);
-    final gridStart = firstOfMonth.subtract(Duration(days: firstOfMonth.weekday - 1));
+    final gridStart =
+        firstOfMonth.subtract(Duration(days: firstOfMonth.weekday - 1));
     final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
     final cellCount = ((firstOfMonth.weekday - 1 + daysInMonth + 6) ~/ 7) * 7;
 
     final canPrev = firstDate == null ||
-        DateTime(month.year, month.month, 0).isAfter(DateTime(firstDate!.year, firstDate!.month, 1));
-    final canNext = lastDate == null || DateTime(month.year, month.month + 1, 1).isBefore(lastDate!) ||
-        DateUtils.isSameDay(DateTime(month.year, month.month + 1, 1), lastDate!);
+        DateTime(month.year, month.month, 0)
+            .isAfter(DateTime(firstDate!.year, firstDate!.month, 1));
+    final canNext = lastDate == null ||
+        DateTime(month.year, month.month + 1, 1).isBefore(lastDate!) ||
+        DateUtils.isSameDay(
+            DateTime(month.year, month.month + 1, 1), lastDate!);
 
     final rows = <Widget>[];
     for (var r = 0; r < cellCount ~/ 7; r++) {
       rows.add(Row(
         children: [
           for (var c = 0; c < 7; c++)
-            Expanded(child: _day(context, gridStart.add(Duration(days: r * 7 + c)), brand, today)),
+            Expanded(
+                child: _day(context, gridStart.add(Duration(days: r * 7 + c)),
+                    brand, today)),
         ],
       ));
     }
@@ -201,7 +215,8 @@ class _Calendar extends StatelessWidget {
             Expanded(
               child: Center(
                 child: Text('${month.year}年${month.month}月',
-                    style: AppText.title.copyWith(fontSize: 16, color: AppColors.text(context))),
+                    style: AppText.title.copyWith(
+                        fontSize: 16, color: AppColors.text(context))),
               ),
             ),
             _NavBtn(
@@ -220,7 +235,8 @@ class _Calendar extends StatelessWidget {
                 child: Center(
                   child: Text(w,
                       style: AppText.caption.copyWith(
-                          color: AppColors.text3(context), fontWeight: FontWeight.w500)),
+                          color: AppColors.text3(context),
+                          fontWeight: FontWeight.w500)),
                 ),
               ),
           ],
@@ -242,7 +258,9 @@ class _Calendar extends StatelessWidget {
             ? Colors.white
             : isToday
                 ? brand
-                : (inMonth ? AppColors.text(context) : AppColors.text3(context));
+                : (inMonth
+                    ? AppColors.text(context)
+                    : AppColors.text3(context));
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Semantics(
@@ -269,13 +287,18 @@ class _Calendar extends StatelessWidget {
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: sel ? brand : (isToday ? brand.withValues(alpha: 0.10) : Colors.transparent),
+                  color: sel
+                      ? brand
+                      : (isToday
+                          ? brand.withValues(alpha: 0.10)
+                          : Colors.transparent),
                 ),
                 child: Text('${d.day}',
                     style: TextStyle(
                         fontSize: 15,
                         height: 1.1,
-                        fontWeight: sel || isToday ? FontWeight.w600 : FontWeight.w500,
+                        fontWeight:
+                            sel || isToday ? FontWeight.w600 : FontWeight.w500,
                         color: textColor)),
               ),
             ),
@@ -287,7 +310,11 @@ class _Calendar extends StatelessWidget {
 }
 
 class _NavBtn extends StatelessWidget {
-  const _NavBtn({required this.icon, required this.tooltip, required this.enabled, required this.onTap});
+  const _NavBtn(
+      {required this.icon,
+      required this.tooltip,
+      required this.enabled,
+      required this.onTap});
 
   final IconData icon;
   final String tooltip;
@@ -389,10 +416,13 @@ class _TimeWheelsState extends State<_TimeWheels> {
                     style: TextStyle(
                         fontSize: 20,
                         height: 1.1,
-                        fontWeight: i == value ? FontWeight.w700 : FontWeight.w500,
+                        fontWeight:
+                            i == value ? FontWeight.w700 : FontWeight.w500,
                         color: AppColors.text(context))),
                 const SizedBox(width: 3),
-                Text(unit, style: AppText.sub.copyWith(color: AppColors.text2(context))),
+                Text(unit,
+                    style:
+                        AppText.sub.copyWith(color: AppColors.text2(context))),
               ],
             ),
           ),
@@ -402,33 +432,46 @@ class _TimeWheelsState extends State<_TimeWheels> {
 
   @override
   Widget build(BuildContext context) {
+    // 上下渐隐遮罩：滚轮边缘的行柔和淡出，不再被硬裁成半行
     return SizedBox(
       height: 136,
-      child: Row(
-        children: [
-          Expanded(
-            child: _wheel(context,
-                controller: _hourCtrl,
-                count: 24,
-                value: widget.hour,
-                unit: '时',
-                onChanged: (v) {
-                  HapticFeedback.selectionClick();
-                  widget.onHour(v);
-                }),
-          ),
-          Expanded(
-            child: _wheel(context,
-                controller: _minCtrl,
-                count: 60,
-                value: widget.minute,
-                unit: '分',
-                onChanged: (v) {
-                  HapticFeedback.selectionClick();
-                  widget.onMinute(v);
-                }),
-          ),
-        ],
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (rect) => const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.transparent,
+            Colors.white,
+            Colors.white,
+            Colors.transparent
+          ],
+          stops: [0.0, 0.24, 0.76, 1.0],
+        ).createShader(rect),
+        child: Row(
+          children: [
+            Expanded(
+              child: _wheel(context,
+                  controller: _hourCtrl,
+                  count: 24,
+                  value: widget.hour,
+                  unit: '时', onChanged: (v) {
+                HapticFeedback.selectionClick();
+                widget.onHour(v);
+              }),
+            ),
+            Expanded(
+              child: _wheel(context,
+                  controller: _minCtrl,
+                  count: 60,
+                  value: widget.minute,
+                  unit: '分', onChanged: (v) {
+                HapticFeedback.selectionClick();
+                widget.onMinute(v);
+              }),
+            ),
+          ],
+        ),
       ),
     );
   }
