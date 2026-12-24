@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 品牌深蓝：自适应图标底色（与图标渐变中段一致） -->
+    <color name="ic_launcher_background">#165EC7</color>
+    <!-- 启动窗口底色：与浅色页面背景一致，避免启动时白闪 -->
+    <color name="launch_background">#F2F3F5</color>
+</resources>

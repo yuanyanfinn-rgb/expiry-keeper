@@ -67,7 +67,7 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
   // 状态色按 WCAG AA 校准：填充色上白字 / 白底上彩字均 ≥ 4.5:1
   private static let cExpired = UIColor(red: 0xC0 / 255.0, green: 0x30 / 255.0, blue: 0x1F / 255.0, alpha: 1)
   private static let cUrgent = UIColor(red: 0xB4 / 255.0, green: 0x53 / 255.0, blue: 0x09 / 255.0, alpha: 1)
-  private static let cSoon = UIColor(red: 0x25 / 255.0, green: 0x63 / 255.0, blue: 0xC9 / 255.0, alpha: 1)
+  private static let cSoon = UIColor(red: 0x43 / 255.0, green: 0x38 / 255.0, blue: 0xCA / 255.0, alpha: 1)
   private static let cOk = UIColor(red: 0x18 / 255.0, green: 0x7A / 255.0, blue: 0x43 / 255.0, alpha: 1)
   private static let cGray = UIColor(red: 0x6B / 255.0, green: 0x72 / 255.0, blue: 0x80 / 255.0, alpha: 1)
 
@@ -509,7 +509,7 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
   private static func onDarkText(_ c: UIColor) -> UIColor {
     if c == cExpired { return UIColor(red: 0xFF / 255.0, green: 0x8A / 255.0, blue: 0x7A / 255.0, alpha: 1) }
     if c == cUrgent { return UIColor(red: 0xFF / 255.0, green: 0xB4 / 255.0, blue: 0x54 / 255.0, alpha: 1) }
-    if c == cSoon { return UIColor(red: 0x7A / 255.0, green: 0xB0 / 255.0, blue: 0xFF / 255.0, alpha: 1) }
+    if c == cSoon { return UIColor(red: 0xA5 / 255.0, green: 0xB4 / 255.0, blue: 0xFC / 255.0, alpha: 1) }
     if c == cOk { return UIColor(red: 0x6C / 255.0, green: 0xC9 / 255.0, blue: 0x8F / 255.0, alpha: 1) }
     return .white
   }

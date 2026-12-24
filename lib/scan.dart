@@ -94,6 +94,7 @@ Future<void> startScanFlow(BuildContext context) async {
     location: store.lastLoc,
     operatorName: store.operator,
   );
+  if (added > 0) HapticFeedback.mediumImpact();
 
   // 本次扫到、但还没有物料认领的物料码（第 1 段；建档后相关记录会自动归到物料下）
   final unbound = <String>[];
@@ -281,6 +282,7 @@ Future<void> showManualSheet(BuildContext context) async {
               location: locCtrl.text.trim(),
               operatorName: opCtrl.text.trim(),
             );
+            HapticFeedback.mediumImpact();
             Navigator.pop(ctx, true);
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -340,6 +342,7 @@ Future<void> showDoneSheet(BuildContext context, ExpiryRecord r) async {
           label: '确认处理',
           onPressed: () {
             store.markDone(r, act: act, by: opCtrl.text.trim(), note: noteCtrl.text.trim());
+            HapticFeedback.mediumImpact();
             Navigator.pop(ctx, true);
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已处理：${r.materialName}')));
           },
@@ -352,6 +355,7 @@ Future<void> showDoneSheet(BuildContext context, ExpiryRecord r) async {
               label: '恢复为在库',
               onPressed: () {
                 store.restoreActive(r);
+                HapticFeedback.selectionClick();
                 Navigator.pop(ctx, true);
               },
             ),
@@ -369,6 +373,7 @@ Future<void> showDoneSheet(BuildContext context, ExpiryRecord r) async {
                 if (!ok || !ctx.mounted) return;
                 final name = r.materialName;
                 await store.deleteRecord(r.id);
+                HapticFeedback.lightImpact();
                 if (!ctx.mounted) return;
                 Navigator.pop(ctx, true);
                 if (!context.mounted) return;

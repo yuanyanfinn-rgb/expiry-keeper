@@ -81,7 +81,10 @@ class AppCard extends StatelessWidget {
       child: onTap == null ? child : Padding(padding: padding, child: child),
     );
     if (onTap == null) return box;
-    return Pressable(onTap: onTap, scale: 0.985, child: box);
+    return Semantics(
+      button: true,
+      child: Pressable(onTap: onTap, scale: 0.985, child: box),
+    );
   }
 }
 
@@ -132,7 +135,8 @@ class AppPrimaryButton extends StatelessWidget {
         ),
       ),
     );
-    return expand ? SizedBox(width: double.infinity, child: btn) : btn;
+    final semantic = Semantics(button: true, enabled: enabled, child: btn);
+    return expand ? SizedBox(width: double.infinity, child: semantic) : semantic;
   }
 }
 
@@ -160,20 +164,24 @@ class AppTextButton extends StatelessWidget {
         : muted
             ? AppColors.text2(context)
             : AppColors.brand(context);
-    return Pressable(
-      onTap: onPressed,
-      scale: 0.96,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          child: Center(
-            widthFactor: 1,
-            child: Text(label,
-                style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: emphasized ? FontWeight.w600 : FontWeight.w500,
-                    color: color)),
+    return Semantics(
+      button: true,
+      enabled: onPressed != null,
+      child: Pressable(
+        onTap: onPressed,
+        scale: 0.96,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            child: Center(
+              widthFactor: 1,
+              child: Text(label,
+                  style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: emphasized ? FontWeight.w600 : FontWeight.w500,
+                      color: color)),
+            ),
           ),
         ),
       ),
@@ -189,7 +197,11 @@ class AppCloseButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Pressable(
+    return Semantics(
+      button: true,
+      label: '关闭',
+      excludeSemantics: true,
+      child: Pressable(
       onTap: onTap,
       scale: 0.94,
       child: ConstrainedBox(
@@ -205,6 +217,7 @@ class AppCloseButton extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -394,7 +407,9 @@ class AppGroupRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Pressable(
+    return Semantics(
+      button: onTap != null,
+      child: Pressable(
       onTap: onTap,
       scale: 0.99,
       child: ConstrainedBox(
@@ -431,6 +446,7 @@ class AppGroupRow extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }

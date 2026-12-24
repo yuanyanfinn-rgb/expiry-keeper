@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'main.dart';
 import 'models.dart';
@@ -375,6 +376,7 @@ class _MaterialsPageState extends State<MaterialsPage> {
               await store.save();
               store.refresh();
               if (!ctx.mounted) return;
+              if (added > 0) HapticFeedback.lightImpact();
               Navigator.pop(ctx);
               if (!context.mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('新增 $added 个物料')));
@@ -793,6 +795,7 @@ Future<bool> showMaterialEditor(
               await store.upsertMaterial(target);
               if (!ctx.mounted) return;
               saved = true;
+              HapticFeedback.mediumImpact();
               Navigator.pop(ctx);
               if (!context.mounted) return;
               final err = store.lastSaveError;
@@ -895,7 +898,11 @@ class _HistoryPageState extends State<HistoryPage> {
               child: Row(children: [
                 LiquidIconButton(icon: Icons.chevron_left_rounded, tooltip: '前一天', onTap: () => _shift(-1)),
                 Expanded(
-                  child: Pressable(
+                  child: Semantics(
+                    button: true,
+                    label: '选择日期 ${_fmtDay(day)}',
+                    excludeSemantics: true,
+                    child: Pressable(
                     onTap: _pick,
                     scale: 0.98,
                     child: Padding(
@@ -907,6 +914,7 @@ class _HistoryPageState extends State<HistoryPage> {
                             style: AppText.caption.copyWith(color: AppColors.text3(context))),
                       ]),
                     ),
+                  ),
                   ),
                 ),
                 LiquidIconButton(icon: Icons.chevron_right_rounded, tooltip: '后一天', onTap: () => _shift(1)),
@@ -985,13 +993,18 @@ class _HistoryPageState extends State<HistoryPage> {
                 Text(recordStatusLabel(r),
                     style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color)),
                 const SizedBox(height: 2),
-                Pressable(
-                  onTap: () => _confirmDelete(context, r),
-                  scale: 0.9,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                    child: Center(
-                      child: Icon(Icons.delete_outline_rounded, size: 21, color: AppColors.text3(context)),
+                Semantics(
+                  button: true,
+                  label: '删除 ${r.materialName} 的记录',
+                  excludeSemantics: true,
+                  child: Pressable(
+                    onTap: () => _confirmDelete(context, r),
+                    scale: 0.9,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                      child: Center(
+                        child: Icon(Icons.delete_outline_rounded, size: 21, color: AppColors.text3(context)),
+                      ),
                     ),
                   ),
                 ),
@@ -1015,6 +1028,7 @@ class _HistoryPageState extends State<HistoryPage> {
     if (!ok || !context.mounted) return;
     final name = r.materialName;
     await store.deleteRecord(r.id);
+    HapticFeedback.lightImpact();
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(store.lastSaveError == null ? '已删除：$name' : '删除后写盘失败：${store.lastSaveError}')));

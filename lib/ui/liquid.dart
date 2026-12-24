@@ -82,6 +82,43 @@ class LiquidGlass extends StatelessWidget {
         ? Colors.white.withValues(alpha: dark ? 0.06 : 0.12)
         : Color.lerp(base, Colors.black, 0.12)!.withValues(alpha: 0.92);
 
+    // 系统开启「提高对比度」：玻璃退化为不透明实底 + 清晰描边（HIG：Increase Contrast 要有更强的填充与边界）
+    final highContrast = MediaQuery.maybeOf(context)?.highContrast ?? false;
+    if (highContrast) {
+      final solidBg = isNeutral ? (dark ? const Color(0xFF2C3038) : Colors.white) : base;
+      final solidBorder = isNeutral
+          ? (dark ? Colors.white.withValues(alpha: 0.72) : Colors.black.withValues(alpha: 0.55))
+          : Colors.white.withValues(alpha: 0.85);
+      return _GlassIntrinsicBox(
+        child: AnimatedScale(
+          scale: pressed ? 0.955 : 1.0,
+          duration: const Duration(milliseconds: 110),
+          curve: Curves.easeOut,
+          child: Container(
+            decoration: BoxDecoration(
+              color: solidBg,
+              borderRadius: br,
+              border: Border.all(color: solidBorder, width: 1.5),
+            ),
+            padding: padding,
+            child: DefaultTextStyle(
+              style: TextStyle(
+                color: fg,
+                fontWeight: FontWeight.w600,
+                fontSize: compact ? 13 : 15,
+                letterSpacing: 0.2,
+                decoration: TextDecoration.none,
+              ),
+              child: IconTheme(
+                data: IconThemeData(color: fg, size: compact ? 16 : 18),
+                child: child,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     // iOS 26+：改用苹果官方 Liquid Glass（SwiftUI glassEffect 原生材质），
     // 内容仍由 Flutter 子树画在材质上方；Android / iOS 26 以下保持自绘玻璃不变。
     if (_iosNativeGlass && iosNative) {

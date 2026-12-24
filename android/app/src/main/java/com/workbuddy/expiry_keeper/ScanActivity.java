@@ -72,7 +72,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
 
     private static final int C_EXPIRED = 0xFFC0301F;
     private static final int C_URGENT = 0xFFB45309;
-    private static final int C_SOON = 0xFF2563C9;
+    private static final int C_SOON = 0xFF4338CA;
     private static final int C_OK = 0xFF187A43;
     private static final int C_GRAY = 0xFF6B7280;
 
@@ -80,7 +80,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
     private static int onDark(int c) {
         if (c == C_EXPIRED) return 0xFFFF8A7A;
         if (c == C_URGENT) return 0xFFFFB454;
-        if (c == C_SOON) return 0xFF7AB0FF;
+        if (c == C_SOON) return 0xFFA5B4FC;
         if (c == C_OK) return 0xFF6CC98F;
         return 0xFFFFFFFF;
     }
