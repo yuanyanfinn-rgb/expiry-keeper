@@ -13,7 +13,8 @@ void main() {
         codeId: '1704069127987680281',
         expireAt: expire.millisecondsSinceEpoch,
         materialName: '珍珠',
-        scannedAt: DateTime.now().millisecondsSinceEpoch,
+        // 录入时间需早于清理时刻（打烊前录入），否则按「打烊后补录」保留
+        scannedAt: DateTime(2026, 12, 17, 9, 0).millisecondsSinceEpoch,
         status: status,
       );
 
@@ -55,6 +56,9 @@ void main() {
       rec('long-3days', DateTime(2026, 12, 20, 15, 0)), // 解冻生椰乳 3 天效期 → 留
       rec('expired-yest', DateTime(2026, 12, 15, 10, 0)), // 早已过期 → 清
       rec('done-tonight', DateTime(2026, 12, 17, 23, 0), status: 'done'), // 已处理 → 不动
+      // 打烊后（21:30）才补录的生鲜，即使当晚到期也属于下一天的库存 → 不清
+      (rec('late-scan', DateTime(2026, 12, 17, 23, 30))
+        ..scannedAt = DateTime(2026, 12, 17, 21, 30).millisecondsSinceEpoch),
     ];
 
     final cleared = s.cleanupAtClose(at);
@@ -67,7 +71,8 @@ void main() {
     expect(st('tomorrow-08'), 'active', reason: '明天营业时间内到期 → 保留');
     expect(st('long-3days'), 'active', reason: '效期 3 天（解冻生椰乳）→ 保留');
     expect(st('done-tonight'), 'done', reason: '已处理记录不改');
-    expect(s.records.length, 7, reason: '归档不物理删除，历史物料仍可查');
+    expect(st('late-scan'), 'active', reason: '打烊后补录的不能按这次打烊误清');
+    expect(s.records.length, 8, reason: '归档不物理删除，历史物料仍可查');
   });
 
   test('营业时间内显式清理：只清已过期的，不碰当天晚些时候到期的', () async {

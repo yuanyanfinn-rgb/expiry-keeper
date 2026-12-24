@@ -152,19 +152,26 @@ class Store extends ChangeNotifier {
     final closeToday = DateTime(now.year, now.month, now.day, closeH, closeM);
     final DateTime boundary;
     int? handledCloseMs; // 本次清理对应的「打烊时刻」，用于标记已处理
+    final int cutoff; // 录入时间上限：只清「这次打烊前已录入」的记录，避免误清打烊后补录的
     if (now.isBefore(openToday)) {
       boundary = openToday; // 营业前（凌晨）→ 今天开门
       handledCloseMs = closeToday.subtract(const Duration(days: 1)).millisecondsSinceEpoch;
+      cutoff = handledCloseMs;
     } else if (!now.isBefore(closeToday)) {
       boundary = openToday.add(const Duration(days: 1)); // 打烊后 → 明天开门
       handledCloseMs = closeToday.millisecondsSinceEpoch;
+      cutoff = handledCloseMs;
     } else {
       boundary = now; // 营业时间内：只清已过期
+      cutoff = now.millisecondsSinceEpoch;
     }
     final limit = boundary.millisecondsSinceEpoch;
     var n = 0;
     for (final r in records) {
-      if (r.status == 'active' && validTs(r.expireAt) && r.expireAt <= limit) {
+      if (r.status == 'active' &&
+          validTs(r.expireAt) &&
+          r.expireAt <= limit &&
+          (r.scannedAt <= 0 || r.scannedAt <= cutoff)) {
         r.status = 'cleared';
         n++;
       }
