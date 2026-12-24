@@ -23,11 +23,11 @@ Color liquidToneColor(LiquidTone t) {
     case LiquidTone.primary:
       return const Color(0xFF1A6DD6);
     case LiquidTone.success:
-      return const Color(0xFF1F8A4C);
+      return const Color(0xFF187A43);
     case LiquidTone.danger:
-      return const Color(0xFFCF3726);
+      return const Color(0xFFC0301F);
     case LiquidTone.warn:
-      return const Color(0xFFD97706);
+      return const Color(0xFFB45309);
     case LiquidTone.neutral:
       return const Color(0xFF8A93A6);
   }
@@ -71,14 +71,16 @@ class LiquidGlass extends StatelessWidget {
     final base = color ?? liquidToneColor(tone);
     final isNeutral = tone == LiquidTone.neutral && color == null;
     final br = BorderRadius.circular(radius);
-    final fg = isNeutral ? const Color(0xFF1B2430) : Colors.white;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // 中性玻璃：浅色下深字、深色下浅字；有色玻璃白字（底色提浓到 92%+ 以保证 ≥4.5:1 对比）
+    final fg = isNeutral ? (dark ? const Color(0xFFF3F4F6) : const Color(0xFF1B2430)) : Colors.white;
 
     final fillTop = isNeutral
-        ? Colors.white.withValues(alpha: 0.28)
-        : Color.lerp(base, Colors.white, 0.24)!.withValues(alpha: 0.62);
+        ? Colors.white.withValues(alpha: dark ? 0.14 : 0.28)
+        : Color.lerp(base, Colors.white, 0.08)!.withValues(alpha: 0.94);
     final fillBottom = isNeutral
-        ? Colors.white.withValues(alpha: 0.12)
-        : Color.lerp(base, Colors.black, 0.14)!.withValues(alpha: 0.46);
+        ? Colors.white.withValues(alpha: dark ? 0.06 : 0.12)
+        : Color.lerp(base, Colors.black, 0.12)!.withValues(alpha: 0.92);
 
     // iOS 26+：改用苹果官方 Liquid Glass（SwiftUI glassEffect 原生材质），
     // 内容仍由 Flutter 子树画在材质上方；Android / iOS 26 以下保持自绘玻璃不变。
@@ -406,7 +408,7 @@ class LiquidIconButton extends StatefulWidget {
     this.onTap,
     this.tooltip,
     this.tone = LiquidTone.neutral,
-    this.size = 42,
+    this.size = 44,
     this.iconSize = 20,
     this.iconColor,
   });
@@ -590,7 +592,9 @@ class FadeStack extends StatelessWidget {
   Widget build(BuildContext context) {
     // iOS 26+ 原生液态玻璃启用时（场景里有平台视图）：混合合成下 AnimatedOpacity 隐藏的页面
     // 仍会透出来（叠层/残影），改用 Offstage 只画当前页；State 仍保留。
-    if (iosNativeGlassActive) {
+    // 系统开启「减少动效」时同样改为无动画切页。
+    final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (iosNativeGlassActive || reduceMotion) {
       return Stack(
         children: [
           for (var i = 0; i < children.length; i++)
@@ -676,6 +680,7 @@ class _EnterTransitionState extends State<EnterTransition> with SingleTickerProv
 
   @override
   Widget build(BuildContext context) {
+    if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) return widget.child;
     return AnimatedBuilder(
       animation: _c,
       child: widget.child,
@@ -702,6 +707,9 @@ class CountUp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) {
+      return Text('$value', style: style);
+    }
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: value.toDouble()),
       duration: const Duration(milliseconds: 550),
@@ -840,40 +848,47 @@ class _LiquidTabState extends State<LiquidTab> {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _down = true),
-      onTapUp: (_) => setState(() => _down = false),
-      onTapCancel: () => setState(() => _down = false),
-      onTap: widget.onTap,
-      child: LiquidGlass(
-        tone: widget.selected ? LiquidTone.primary : LiquidTone.neutral,
-        radius: 20,
-        compact: true,
-        pressed: _down,
-        iosNative: true,
-        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AnimatedScale(
-              scale: widget.selected ? 1.10 : 1.0,
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOutBack,
-              child: Icon(
-                widget.selected ? widget.activeIcon : widget.icon,
-                size: 21,
+    final reduce = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      label: widget.label,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _down = true),
+        onTapUp: (_) => setState(() => _down = false),
+        onTapCancel: () => setState(() => _down = false),
+        onTap: widget.onTap,
+        child: LiquidGlass(
+          tone: widget.selected ? LiquidTone.primary : LiquidTone.neutral,
+          radius: 20,
+          compact: true,
+          pressed: _down,
+          iosNative: true,
+          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedScale(
+                scale: (widget.selected && !reduce) ? 1.08 : 1.0,
+                duration: reduce ? Duration.zero : const Duration(milliseconds: 180),
+                curve: Curves.easeOut,
+                child: Icon(
+                  widget.selected ? widget.activeIcon : widget.icon,
+                  size: 21,
+                ),
               ),
-            ),
-            const SizedBox(height: 1),
-            Text(
-              widget.label,
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
+              const SizedBox(height: 1),
+              Text(
+                widget.label,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -897,7 +912,7 @@ class LiquidIconGroup extends StatelessWidget {
   const LiquidIconGroup({
     super.key,
     required this.items,
-    this.size = 42,
+    this.size = 44,
     this.iconSize = 20,
   });
 

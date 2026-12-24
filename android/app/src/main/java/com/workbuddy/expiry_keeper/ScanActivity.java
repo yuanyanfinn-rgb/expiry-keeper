@@ -5,10 +5,12 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.hardware.Camera;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
@@ -18,6 +20,7 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -67,11 +70,20 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
     /** 码离开画面后标注保留时长（防抖动闪烁） */
     private static final long LABEL_TTL_MS = 1500;
 
-    private static final int C_EXPIRED = 0xFFCF3726;
-    private static final int C_URGENT = 0xFFD97706;
+    private static final int C_EXPIRED = 0xFFC0301F;
+    private static final int C_URGENT = 0xFFB45309;
     private static final int C_SOON = 0xFF2563C9;
-    private static final int C_OK = 0xFF1F8A4C;
+    private static final int C_OK = 0xFF187A43;
     private static final int C_GRAY = 0xFF6B7280;
+
+    /** 黑底上的提示文字色（底色色值偏深，黑底上提亮后才够对比度） */
+    private static int onDark(int c) {
+        if (c == C_EXPIRED) return 0xFFFF8A7A;
+        if (c == C_URGENT) return 0xFFFFB454;
+        if (c == C_SOON) return 0xFF7AB0FF;
+        if (c == C_OK) return 0xFF6CC98F;
+        return 0xFFFFFFFF;
+    }
 
     private SurfaceView surface;
     private Camera camera;
@@ -225,8 +237,23 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setBackgroundColor(0xB3000000);
-        top.setPadding(dp(16), dp(14), dp(10), dp(14));
+        top.setBackgroundColor(0x99000000);
+        top.setPadding(dp(16), dp(12), dp(10), dp(12));
+        // 顶栏让出状态栏 / 挖孔安全区（与 iOS safeAreaInsets 对齐）
+        top.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                int topInset;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    topInset = bars.top;
+                } else {
+                    topInset = insets.getSystemWindowInsetTop();
+                }
+                v.setPadding(dp(16), dp(10) + topInset, dp(10), dp(10));
+                return insets;
+            }
+        });
 
         counterView = new TextView(this);
         counterView.setText("已扫 0 件");
@@ -237,10 +264,13 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView done = new TextView(this);
-        done.setText("完 成");
+        done.setText("完成");
         done.setTextColor(0xFF8AB4F8);
-        done.setTextSize(15);
-        done.setPadding(dp(14), dp(8), dp(14), dp(8));
+        done.setTextSize(16);
+        done.setGravity(Gravity.CENTER);
+        done.setMinHeight(dp(48));
+        done.setMinWidth(dp(72));
+        done.setPadding(dp(14), dp(10), dp(14), dp(10));
         done.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -257,12 +287,27 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         LinearLayout bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.VERTICAL);
         bottom.setBackgroundColor(0x99000000);
-        bottom.setPadding(dp(16), dp(10), dp(16), dp(20));
+        bottom.setPadding(dp(16), dp(10), dp(16), dp(16));
+        bottom.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                int bottomInset;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    bottomInset = bars.bottom;
+                } else {
+                    bottomInset = insets.getSystemWindowInsetBottom();
+                }
+                v.setPadding(dp(16), dp(10), dp(16), dp(16) + bottomInset);
+                return insets;
+            }
+        });
 
         TextView hint = new TextView(this);
-        hint.setText("对准标签可连续扫；同框多个码会全部识别，并在每个码下方标注信息\n小码/远处识别慢：点一下屏幕对焦，或靠近一点");
-        hint.setTextColor(0xCCFFFFFF);
-        hint.setTextSize(11.5f);
+        hint.setText("对准标签连续扫 · 同框多码一次全识别\n小码对不上焦：点一下屏幕");
+        hint.setTextColor(0xD9FFFFFF);
+        hint.setTextSize(12.5f);
+        hint.setLineSpacing(dp(2), 1f);
         bottom.addView(hint);
 
         recentBox = new LinearLayout(this);
@@ -289,8 +334,8 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         for (int i = recentLines.size() - 1; i >= 0; i--) {
             TextView tv = new TextView(this);
             tv.setText(recentLines.get(i));
-            tv.setTextColor(i == recentLines.size() - 1 ? color : 0x99FFFFFF);
-            tv.setTextSize(i == recentLines.size() - 1 ? 12.5f : 11.5f);
+            tv.setTextColor(i == recentLines.size() - 1 ? onDark(color) : 0x99FFFFFF);
+            tv.setTextSize(i == recentLines.size() - 1 ? 13f : 12f);
             tv.setPadding(0, dp(2), 0, dp(2));
             recentBox.addView(tv);
         }

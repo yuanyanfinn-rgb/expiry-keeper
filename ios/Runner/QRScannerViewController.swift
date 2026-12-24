@@ -64,10 +64,11 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
   private var labelLastSeen: [String: TimeInterval] = [:]
   private var boxViews: [String: UIView] = [:]
 
-  private static let cExpired = UIColor(red: 0xCF / 255.0, green: 0x37 / 255.0, blue: 0x26 / 255.0, alpha: 1)
-  private static let cUrgent = UIColor(red: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x06 / 255.0, alpha: 1)
+  // 状态色按 WCAG AA 校准：填充色上白字 / 白底上彩字均 ≥ 4.5:1
+  private static let cExpired = UIColor(red: 0xC0 / 255.0, green: 0x30 / 255.0, blue: 0x1F / 255.0, alpha: 1)
+  private static let cUrgent = UIColor(red: 0xB4 / 255.0, green: 0x53 / 255.0, blue: 0x09 / 255.0, alpha: 1)
   private static let cSoon = UIColor(red: 0x25 / 255.0, green: 0x63 / 255.0, blue: 0xC9 / 255.0, alpha: 1)
-  private static let cOk = UIColor(red: 0x1F / 255.0, green: 0x8A / 255.0, blue: 0x4C / 255.0, alpha: 1)
+  private static let cOk = UIColor(red: 0x18 / 255.0, green: 0x7A / 255.0, blue: 0x43 / 255.0, alpha: 1)
   private static let cGray = UIColor(red: 0x6B / 255.0, green: 0x72 / 255.0, blue: 0x80 / 255.0, alpha: 1)
 
   private static let codeRegex = try! NSRegularExpression(
@@ -159,9 +160,10 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     bottomBar.backgroundColor = UIColor(white: 0, alpha: 0.6)
     view.addSubview(bottomBar)
 
-    hintLabel.text = "对准标签可连续扫；同框多个码会全部识别，并在每个码下方标注信息\n小码/远处识别慢：点一下屏幕对焦，或靠近一点"
-    hintLabel.textColor = UIColor(white: 1, alpha: 0.8)
-    hintLabel.font = .systemFont(ofSize: 11.5)
+    hintLabel.text = "对准标签连续扫 · 同框多码一次全识别\n小码对不上焦：点一下屏幕"
+    hintLabel.textColor = UIColor(white: 1, alpha: 0.86)
+    hintLabel.font = .systemFont(ofSize: 12.5)
+    hintLabel.lineBreakMode = .byTruncatingTail
     hintLabel.numberOfLines = 2
     bottomBar.addSubview(hintLabel)
 
@@ -503,6 +505,15 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     counterLabel.text = "已扫 \(items.count) 件" + (dupCount > 0 ? "（重复 \(dupCount)）" : "")
   }
 
+  /// 黑底上的提示文字色：状态色偏深，在黑底上提亮才够对比度
+  private static func onDarkText(_ c: UIColor) -> UIColor {
+    if c == cExpired { return UIColor(red: 0xFF / 255.0, green: 0x8A / 255.0, blue: 0x7A / 255.0, alpha: 1) }
+    if c == cUrgent { return UIColor(red: 0xFF / 255.0, green: 0xB4 / 255.0, blue: 0x54 / 255.0, alpha: 1) }
+    if c == cSoon { return UIColor(red: 0x7A / 255.0, green: 0xB0 / 255.0, blue: 0xFF / 255.0, alpha: 1) }
+    if c == cOk { return UIColor(red: 0x6C / 255.0, green: 0xC9 / 255.0, blue: 0x8F / 255.0, alpha: 1) }
+    return .white
+  }
+
   private func appendRecent(_ line: String, color: UIColor) {
     recentLines.append((line, color))
     while recentLines.count > 3 { recentLines.removeFirst() }
@@ -513,8 +524,8 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
       let label = UILabel()
       label.text = entry.0
       let isNewest = idx == recentLines.count - 1
-      label.textColor = isNewest ? entry.1 : UIColor(white: 1, alpha: 0.6)
-      label.font = .systemFont(ofSize: isNewest ? 12.5 : 11.5)
+      label.textColor = isNewest ? Self.onDarkText(entry.1) : UIColor(white: 1, alpha: 0.62)
+      label.font = .systemFont(ofSize: isNewest ? 13 : 12)
       recentStack.addArrangedSubview(label)
       idx -= 1
     }

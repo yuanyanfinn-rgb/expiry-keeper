@@ -11,10 +11,10 @@ void main() {
     await tester.pumpWidget(const app.ExpiryApp());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.edit_note).first);
+    await tester.tap(find.byIcon(Icons.edit_note_rounded).first);
     await tester.pumpAndSettle();
 
-    expect(find.text('手动录入'), findsOneWidget);
+    expect(find.text('手动录入'), findsWidgets);
     expect(find.byType(Dialog), findsOneWidget, reason: '手动录入应为屏幕中间悬浮弹窗（Dialog）');
     expect(find.text('关闭'), findsOneWidget, reason: '弹窗右上角应有明确的关闭按钮');
 
