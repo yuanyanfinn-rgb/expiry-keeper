@@ -148,4 +148,52 @@ void main() {
     await s.reloadFromDiskIfChanged();
     expect(s.records.map((r) => r.id).toList(), ['keep']);
   });
+
+  test('补清理：打烊闹钟没送达时，下次打开补清最近一次打烊应清的记录，且同一轮只补一次', () async {
+    SharedPreferences.setMockInitialValues({});
+    final s = Store();
+    await s.load();
+    ExpiryRecord mk(String id, DateTime scanned, DateTime expire) {
+      final r = rec(id, expire);
+      r.scannedAt = scanned.millisecondsSinceEpoch;
+      return r;
+    }
+
+    s.records = [
+      mk('after-close-tonight', DateTime(2026, 12, 17, 12, 0), DateTime(2026, 12, 17, 23, 0)), // 打烊后到期 → 应清
+      mk('before-open', DateTime(2026, 12, 17, 12, 0), DateTime(2026, 12, 18, 6, 30)), // 次晨营业前 → 应清
+      mk('late-scan', DateTime(2026, 12, 17, 22, 0), DateTime(2026, 12, 18, 6, 30)), // 打烊后补录 → 保留
+      mk('tomorrow-8', DateTime(2026, 12, 17, 12, 0), DateTime(2026, 12, 18, 8, 0)), // 营业中到期 → 保留
+    ];
+    final now = DateTime(2026, 12, 18, 9, 0); // 次日营业时间内打开 App
+    expect(s.catchUpMissedClose(now), 2);
+    String st(String id) => s.records.firstWhere((r) => r.id == id).status;
+    expect(st('after-close-tonight'), 'cleared');
+    expect(st('before-open'), 'cleared');
+    expect(st('late-scan'), 'active', reason: '打烊后补录的不属于这次打烊');
+    expect(st('tomorrow-8'), 'active', reason: '明早营业中到期，打烊时不清');
+    expect(s.lastCloseCleanupMs, DateTime(2026, 12, 17, 21, 0).millisecondsSinceEpoch);
+
+    // 同一轮打烊已经补过：手动恢复为在库的记录不再被再次清掉
+    s.restoreActive(s.records.firstWhere((r) => r.id == 'after-close-tonight'));
+    expect(s.catchUpMissedClose(now), 0);
+    expect(st('after-close-tonight'), 'active');
+  });
+
+  test('删除记录：打烊清理 / 已处理 / 在库记录都能物理删除并落盘', () async {
+    SharedPreferences.setMockInitialValues({});
+    final s = Store();
+    await s.load();
+    s.records = [
+      rec('a', DateTime(2026, 12, 17, 23, 0), status: 'cleared'),
+      rec('b', DateTime(2026, 12, 17, 23, 0), status: 'done'),
+      rec('c', DateTime(2026, 12, 18, 23, 0)),
+    ];
+    await s.deleteRecord('a');
+    expect(s.records.map((r) => r.id).toList(), ['b', 'c']);
+
+    final s2 = Store();
+    await s2.load();
+    expect(s2.records.map((r) => r.id).toList(), ['b', 'c'], reason: '删除已落盘');
+  });
 }

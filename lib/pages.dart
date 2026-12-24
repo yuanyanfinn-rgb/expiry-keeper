@@ -922,9 +922,50 @@ class _HistoryPageState extends State<HistoryPage> {
             ),
           ],
         ),
-        trailing: Text(recordStatusLabel(r),
-            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: color)),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(recordStatusLabel(r),
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: color)),
+            const SizedBox(width: 2),
+            IconButton(
+              icon: const Icon(Icons.delete_outline, size: 20),
+              tooltip: '删除记录',
+              color: Colors.black38,
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _confirmDelete(r),
+            ),
+          ],
+        ),
+        onTap: () => showDoneSheet(context, r),
       ),
     );
+  }
+
+  /// 删除记录（任何状态都可删：在库 / 已处理 / 打烊清理 / 异常），删除前确认
+  Future<void> _confirmDelete(ExpiryRecord r) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('删除这条记录？'),
+        content: Text(
+          '${r.materialName} · ${r.qty} 份\n效期 ${fmtDT(r.expireAt)} · ${recordStatusLabel(r)}\n删除后不可恢复，历史物料里也不再显示。',
+          style: const TextStyle(fontSize: 13, height: 1.5),
+        ),
+        actions: [
+          GlassText(onPressed: () => Navigator.pop(c, false), child: const Text('取消')),
+          GlassFilled(
+              tone: LiquidTone.danger,
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('删除')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final name = r.materialName;
+    await store.deleteRecord(r.id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(store.lastSaveError == null ? '已删除：$name' : '删除后写盘失败：${store.lastSaveError}')));
   }
 }

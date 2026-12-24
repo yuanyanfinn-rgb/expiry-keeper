@@ -367,6 +367,39 @@ Future<void> showDoneSheet(BuildContext context, ExpiryRecord r) async {
           },
           child: const Text('恢复为在库'),
         ),
+        const SizedBox(height: 6),
+        GlassText(
+          tone: LiquidTone.danger,
+          onPressed: () async {
+            final ok = await showDialog<bool>(
+              context: ctx,
+              builder: (c) => AlertDialog(
+                title: const Text('删除这条记录？'),
+                content: Text(
+                  '${r.materialName} · ${r.qty} 份\n效期 ${fmtDT(r.expireAt)} · ${recordStatusLabel(r)}\n删除后不可恢复。',
+                  style: const TextStyle(fontSize: 13, height: 1.5),
+                ),
+                actions: [
+                  GlassText(onPressed: () => Navigator.pop(c, false), child: const Text('取消')),
+                  GlassFilled(
+                      tone: LiquidTone.danger,
+                      onPressed: () => Navigator.pop(c, true),
+                      child: const Text('删除')),
+                ],
+              ),
+            );
+            if (ok != true) return;
+            final name = r.materialName;
+            await store.deleteRecord(r.id);
+            if (!ctx.mounted) return;
+            Navigator.pop(ctx, true);
+            if (!context.mounted) return;
+            final err = store.lastSaveError;
+            ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(err == null ? '已删除：$name' : '删除后写盘失败：$err')));
+          },
+          child: const Text('删除记录', style: TextStyle(color: kExpired)),
+        ),
       ],
     );
   });

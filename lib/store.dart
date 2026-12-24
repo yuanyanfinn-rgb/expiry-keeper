@@ -39,6 +39,10 @@ class Store extends ChangeNotifier {
   int openH = 7;
   int openM = 0;
 
+  /// 已执行补清理到的「打烊时刻」毫秒时间戳（0 = 从未补过）。
+  /// 用来保证同一次打烊只补清理一次：之后用户手动恢复为在库的记录不会被再次清掉。
+  int lastCloseCleanupMs = 0;
+
   Timer? _closeTimer;
 
   /// 最近一次成功写入的 JSON（用于判断磁盘是否被外部/原生改过）
@@ -118,6 +122,7 @@ class Store extends ChangeNotifier {
     if (closeM < 0 || closeM > 59) closeM = 0;
     openH = numOr(st['openH'], 7);
     if (openH < 0 || openH > 23) openH = 7;
+    lastCloseCleanupMs = numOr(st['lastCloseCleanupMs'], 0);
     openM = numOr(st['openM'], 0);
     if (openM < 0 || openM > 59) openM = 0;
   }
@@ -146,10 +151,13 @@ class Store extends ChangeNotifier {
     final openToday = DateTime(now.year, now.month, now.day, openH, openM);
     final closeToday = DateTime(now.year, now.month, now.day, closeH, closeM);
     final DateTime boundary;
+    int? handledCloseMs; // 本次清理对应的「打烊时刻」，用于标记已处理
     if (now.isBefore(openToday)) {
       boundary = openToday; // 营业前（凌晨）→ 今天开门
+      handledCloseMs = closeToday.subtract(const Duration(days: 1)).millisecondsSinceEpoch;
     } else if (!now.isBefore(closeToday)) {
       boundary = openToday.add(const Duration(days: 1)); // 打烊后 → 明天开门
+      handledCloseMs = closeToday.millisecondsSinceEpoch;
     } else {
       boundary = now; // 营业时间内：只清已过期
     }
@@ -161,9 +169,54 @@ class Store extends ChangeNotifier {
         n++;
       }
     }
+    final markerNew = handledCloseMs != null && handledCloseMs > lastCloseCleanupMs;
+    if (markerNew) lastCloseCleanupMs = handledCloseMs;
     if (n > 0) {
       save();
       notifyListeners();
+    } else if (markerNew) {
+      save(); // 只记下「这一次打烊已处理」，避免每次回前台重复补
+    }
+    return n;
+  }
+
+  /// 最近一次已经发生的打烊时刻（今天还没到打烊点则取昨天）
+  DateTime _lastCloseAt(DateTime now) {
+    final c = DateTime(now.year, now.month, now.day, closeH, closeM);
+    return c.isAfter(now) ? c.subtract(const Duration(days: 1)) : c;
+  }
+
+  /// 某次打烊之后的下一个营业开始时刻（清理边界）
+  DateTime _nextOpenAfter(DateTime closeAt) {
+    var o = DateTime(closeAt.year, closeAt.month, closeAt.day, openH, openM);
+    if (!o.isAfter(closeAt)) o = o.add(const Duration(days: 1));
+    return o;
+  }
+
+  /// 补清理：原生打烊闹钟没送达（被系统清理 / 关机 / 应用被杀）时，
+  /// 下次打开 App 或回到前台，把最近一次打烊本该清掉的记录补上。
+  /// 只清「打烊前已录入且到期时间 ≤ 下次营业开始」的在库记录；
+  /// 同一次打烊只补一次（lastCloseCleanupMs 记录），之后手动恢复的记录不会被再次清掉。
+  int catchUpMissedClose([DateTime? nowArg]) {
+    final now = nowArg ?? DateTime.now();
+    final closeAt = _lastCloseAt(now);
+    final closeMs = closeAt.millisecondsSinceEpoch;
+    if (closeMs <= lastCloseCleanupMs) return 0;
+    final boundary = _nextOpenAfter(closeAt).millisecondsSinceEpoch;
+    var n = 0;
+    for (final r in records) {
+      if (r.status != 'active') continue;
+      if (!validTs(r.expireAt) || r.expireAt > boundary) continue;
+      if (r.scannedAt > 0 && r.scannedAt > closeMs) continue; // 打烊后补录的留给下一天
+      r.status = 'cleared';
+      n++;
+    }
+    lastCloseCleanupMs = closeMs;
+    if (n > 0) {
+      save();
+      notifyListeners();
+    } else {
+      save(); // 落盘补清理标记
     }
     return n;
   }
@@ -190,6 +243,7 @@ class Store extends ChangeNotifier {
   Future<void> _maybeAutoCloseAndArm() async {
     if (!_nativeRemindersSupported) return;
     final now = DateTime.now();
+    catchUpMissedClose(now); // 上次打烊闹钟没送达 → 先补齐
     // 仅非营业时间（打烊后 / 次日营业前）自动清理；营业时间内不自动清（过期记录留给店员手动处理）
     if (!inBusinessHours(now)) cleanupAtClose(now);
     _scheduleCloseTimer();
@@ -344,6 +398,7 @@ class Store extends ChangeNotifier {
         'closeM': closeM,
         'openH': openH,
         'openM': openM,
+        'lastCloseCleanupMs': lastCloseCleanupMs,
       });
       final ok = await sp.setString(_kStoreKey, json);
       await sp.setBool(_kInitKey, true);
@@ -541,6 +596,13 @@ class Store extends ChangeNotifier {
     records.removeWhere((r) => r.status == 'invalid');
     save();
     notifyListeners();
+  }
+
+  /// 删除单条记录（物理删除，不可恢复）。在库 / 已处理 / 打烊清理 / 异常 都可删。
+  Future<void> deleteRecord(String id) async {
+    records.removeWhere((r) => r.id == id);
+    notifyListeners();
+    await save();
   }
 
   int get invalidCount => records.where((r) => r.status == 'invalid').length;

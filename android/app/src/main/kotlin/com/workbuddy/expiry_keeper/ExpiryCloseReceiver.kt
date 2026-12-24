@@ -90,11 +90,20 @@ class ExpiryCloseReceiver : BroadcastReceiver() {
                 }
 
                 var cleared = 0
+                // 录入时间上限：只清「这次打烊前已经录入」的记录，避免打烊后补录的被误清
+                val cutoff = when {
+                    now < openToday -> closeToday - 24L * 3600L * 1000L // 凌晨补跑昨天的打烊
+                    now >= closeToday -> closeToday
+                    else -> now
+                }
                 for (i in 0 until records.length()) {
                     val o = records.getJSONObject(i)
                     val status = o.optString("status", "active")
                     val exp = o.optLong("expireAt", 0L)
-                    if (status == "active" && exp > 0L && exp <= boundary) {
+                    val scanned = o.optLong("scannedAt", 0L)
+                    if (status == "active" && exp > 0L && exp <= boundary &&
+                        (scanned <= 0L || scanned <= cutoff)
+                    ) {
                         o.put("status", "cleared") // 归档标记（历史物料仍可查）
                         cleared++
                     }
