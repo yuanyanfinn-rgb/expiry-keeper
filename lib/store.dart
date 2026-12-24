@@ -18,7 +18,7 @@ const MethodChannel _notifyChannel = MethodChannel('expiry/notify');
 const _kInitKey = 'expiry.initialized';
 const _kSeedRevKey = 'expiry.seed.rev';
 /// 内置物料清单版本：每次调整 seed_materials.dart 时 +1，触发老用户自动补全
-const kSeedRevision = 2;
+const kSeedRevision = 3;
 
 class Store extends ChangeNotifier {
   List<MaterialItem> materials = [];

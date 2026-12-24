@@ -7,8 +7,8 @@ import 'package:expiry_keeper/seed_materials.dart';
 import 'package:expiry_keeper/store.dart';
 
 void main() {
-  test('内置物料清单：24 条、都是 19 位物料码、名称无分隔空格', () {
-    expect(kSeedMaterials.length, 24);
+  test('内置物料清单：41 条、都是 19 位物料码、名称无首尾空格', () {
+    expect(kSeedMaterials.length, 41);
     for (final e in kSeedMaterials) {
       expect(RegExp(r'^\d{19}$').hasMatch(e['code']!), true, reason: '${e['name']} 的码应为 19 位');
       expect(e['name']!.trim(), e['name']);
@@ -17,13 +17,18 @@ void main() {
     expect(pearl['code'], '1704069127987680281');
     final newnaic = kSeedMaterials.firstWhere((e) => e['name'] == '新奶C（含赤砂糖）');
     expect(newnaic['code'], '1704069127987780281');
+    // v1.26.0 新增原料抽查
+    expect(kSeedMaterials.firstWhere((e) => e['name'] == '淡奶油')['code'], '1704069127987680380');
+    expect(kSeedMaterials.firstWhere((e) => e['name'] == '干橙片（倒出）')['code'], '1704069127987780291');
+    // 物料码唯一，不允许重复码
+    expect(kSeedMaterials.map((e) => e['code']).toSet().length, kSeedMaterials.length);
   });
 
-  test('首次安装：物料页灌入 24 个带物料码的物料', () async {
+  test('首次安装：物料页灌入 41 个带物料码的物料', () async {
     SharedPreferences.setMockInitialValues({});
     final s = Store();
     await s.load();
-    expect(s.materials.length, 24);
+    expect(s.materials.length, 41);
     expect(s.materialByCode('1704069127987680281')?.name, '珍珠');
     expect(s.materialByCode('1704069127987780281')?.name, '新奶C（含赤砂糖）');
     expect(s.materials.every((m) => m.materialCode.isNotEmpty), true);
@@ -45,7 +50,7 @@ void main() {
     final s = Store();
     await s.load();
     // 牛奶、新奶C：同名无码 → 补上物料码；清单其余新增；自建物料保留
-    expect(s.materials.length, 24 + 1);
+    expect(s.materials.length, 41 + 1);
     expect(s.materialByCode('1552537455106002945')?.name, '牛奶');
     expect(s.materialByCode('1704069127987780281')?.name, '新奶C（含赤砂糖）');
     expect(s.materials.where((m) => m.name == '新奶C（含赤砂糖）').length, 1, reason: '同名不重复新增');
@@ -65,7 +70,7 @@ void main() {
     });
     final s = Store();
     await s.load();
-    expect(s.materials.length, 24);
+    expect(s.materials.length, 41);
     expect(s.materials.where((m) => m.materialCode == '1704069127987680281').length, 1);
   });
 }

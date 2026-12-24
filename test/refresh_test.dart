@@ -37,6 +37,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('nav-1')));
     await tester.pumpAndSettle();
+    // 内置清单较长，新增物料在未分类末尾，先滚动到它
+    await tester.scrollUntilVisible(find.text('待删除物料'), 300,
+        scrollable: find.byType(Scrollable).last);
+    await tester.pumpAndSettle();
     expect(find.text('待删除物料'), findsWidgets);
 
     app.store.deleteMaterial(m.id);
