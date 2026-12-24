@@ -104,9 +104,6 @@ Release 页提供 `guming-expiry-v1.22.0-unsigned.ipa`（未签名，约 7.3MB�
 1. 装 Flutter 3.50.x + Xcode，克隆本仓库 `flutter pub get`；
 2. Xcode → Settings → Accounts 登录 Apple ID；打开 `ios/Runner.xcworkspace` → Runner → Signing & Capabilities → 选自己的 Team；
 3. `flutter build ipa --release`，用 Xcode Devices and Simulators / `ideviceinstaller` / Apple Configurator 2 装到手机。
-
-> 免费账号限制：7 天过期、最多 3 个 App、需开两步验证；数据存本机，覆盖安装不丢、卸载重装会清空。需 iOS 15+ 真机（模拟器无相机不能扫码）。给别人分发最省事是付费账号 + TestFlight 链接。
-
 ---
 
 ## 仓库结构
