@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'models.dart';
 import 'pages.dart';
@@ -11,7 +12,7 @@ import 'ui/liquid_shader.dart';
 import 'ui/tokens.dart';
 
 /// 界面显示的版本（发版时与 pubspec.yaml 的 version 同步）
-const kAppVersion = '1.29.1';
+const kAppVersion = '1.30.0';
 
 final store = Store();
 
@@ -88,6 +89,14 @@ class ExpiryApp extends StatelessWidget {
     return MaterialApp(
       title: '古茗效期',
       debugShowCheckedModeBanner: false,
+      // 界面文案固定简体中文（系统组件、文本选择菜单、提示等同步中文化）
+      locale: const Locale('zh', 'CN'),
+      supportedLocales: const [Locale('zh', 'CN')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       // 浅/深色跟随系统（Apple：不给 App 内单独的外观开关）
       theme: _appTheme(Brightness.light),
       darkTheme: _appTheme(Brightness.dark),

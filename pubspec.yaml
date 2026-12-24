@@ -1,13 +1,15 @@
 name: expiry_keeper
 description: 古茗效期 - 扫码记录物料效期，按到期时间分级提醒
 publish_to: 'none'
-version: 1.29.1+44
+version: 1.30.0+45
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
 
 dependencies:
   flutter:
+    sdk: flutter
+  flutter_localizations:
     sdk: flutter
   shared_preferences: ^2.3.0
   cupertino_icons: ^1.0.8

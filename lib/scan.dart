@@ -7,6 +7,7 @@ import 'main.dart';
 import 'models.dart';
 import 'pages.dart';
 import 'ui/app_ui.dart';
+import 'ui/datetime_picker.dart';
 import 'ui/liquid.dart';
 import 'ui/tokens.dart';
 
@@ -227,18 +228,16 @@ Future<void> showManualSheet(BuildContext context) async {
         const SizedBox(height: 10),
         Pressable(
           onTap: () async {
-            final d = await showDatePicker(
-              context: ctx,
-              initialDate: expire,
+            final picked = await showAppDateTimePicker(
+              ctx,
+              initial: expire,
               firstDate: DateTime.now().subtract(const Duration(days: 30)),
               lastDate: DateTime.now().add(const Duration(days: 730)),
             );
-            if (d == null || !ctx.mounted) return;
-            final t = await showTimePicker(context: ctx, initialTime: TimeOfDay.fromDateTime(expire));
-            if (t == null) return;
+            if (picked == null || !ctx.mounted) return;
             setSt(() {
               quickHours = null;
-              expire = DateTime(d.year, d.month, d.day, t.hour, t.minute);
+              expire = picked;
             });
           },
           scale: 0.985,

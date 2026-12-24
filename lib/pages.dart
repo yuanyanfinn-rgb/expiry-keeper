@@ -5,6 +5,7 @@ import 'main.dart';
 import 'models.dart';
 import 'scan.dart';
 import 'ui/app_ui.dart';
+import 'ui/datetime_picker.dart';
 import 'ui/liquid.dart';
 import 'ui/tokens.dart';
 
@@ -632,14 +633,10 @@ class SettingsPage extends StatelessWidget {
 
   /// 选择每日打烊时间：到点自动删除「今日过期物料」（效期日期 ≤ 当天，含打烊之后才到期的）
   Future<void> _pickCloseTime(BuildContext context) async {
-    final t = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay(hour: store.closeH, minute: store.closeM),
-      helpText: '每日打烊时间',
-      builder: (ctx, child) => MediaQuery(
-        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
-        child: child!,
-      ),
+    final t = await showAppTimePicker(
+      context,
+      initial: TimeOfDay(hour: store.closeH, minute: store.closeM),
+      title: '每日打烊时间',
     );
     if (t == null) return;
     store.closeH = t.hour;
@@ -654,14 +651,10 @@ class SettingsPage extends StatelessWidget {
 
   /// 选择每日营业开始时间：打烊清理的边界（次日营业前到期的物料一并清理）
   Future<void> _pickOpenTime(BuildContext context) async {
-    final t = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay(hour: store.openH, minute: store.openM),
-      helpText: '每日营业开始时间',
-      builder: (ctx, child) => MediaQuery(
-        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
-        child: child!,
-      ),
+    final t = await showAppTimePicker(
+      context,
+      initial: TimeOfDay(hour: store.openH, minute: store.openM),
+      title: '每日营业开始时间',
     );
     if (t == null) return;
     store.openH = t.hour;
@@ -860,12 +853,11 @@ class _HistoryPageState extends State<HistoryPage> {
   }
 
   Future<void> _pick() async {
-    final d = await showDatePicker(
-      context: context,
+    final d = await showAppDatePicker(
+      context,
       initialDate: day,
       firstDate: DateTime(2020, 1, 1),
       lastDate: DateTime.now().add(const Duration(days: 365)),
-      helpText: '选择日期',
     );
     if (d != null) setState(() => day = DateTime(d.year, d.month, d.day));
   }
